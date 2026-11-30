@@ -3,5 +3,17 @@
   "extends": [
     "config:recommended",
     "github>milo-os/.github:renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "kustomize api and kyaml v0.21.3 and kube-openapi 2026-10-01 need structured-merge-diff/v7, while k8s.io v0.37.x builds against v6. Hold them until the k8s.io modules move to v7.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": [
+        "sigs.k8s.io/kustomize/api",
+        "sigs.k8s.io/kustomize/kyaml",
+        "k8s.io/kube-openapi"
+      ],
+      "enabled": false
+    }
   ]
 }

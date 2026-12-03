@@ -222,9 +222,11 @@ func serve(ctx context.Context, ln net.Listener, handler http.Handler, tlsFiles 
 		}
 		return nil
 	case err := <-watchErr:
-		// The watcher only returns early when it can no longer follow the
-		// certificate. Serving on with one that will expire unnoticed is
-		// worse than restarting.
+		// The watcher returns early only when it cannot set up its watches,
+		// and serving on with a certificate nothing will refresh is worse than
+		// restarting. Once it is running, a failed reload is only logged and
+		// the last good certificate stays in use; the CSI driver rewrites the
+		// files well before expiry, so the next change normally recovers it.
 		if err != nil {
 			failure = fmt.Errorf("watching the TLS certificate: %w", err)
 		}

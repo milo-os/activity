@@ -1,6 +1,7 @@
-# Dev settings for activity-mcp: one replica, the locally loaded image, and
-# the kind cluster's own CA (kube-root-ca.crt exists in every namespace) in
-# place of datum-control-plane-trust-bundle, which dev does not create.
+# Dev settings for activity-mcp: one replica, the locally loaded image, the
+# kind cluster's own CA (kube-root-ca.crt exists in every namespace) in place
+# of datum-control-plane-trust-bundle, and a serving certificate from the dev
+# CA issuer, since dev has no datum-control-plane ClusterIssuer.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,3 +18,10 @@ spec:
         - name: trust-bundle
           configMap:
             name: kube-root-ca.crt
+        - name: serving-cert
+          csi:
+            driver: csi.cert-manager.io
+            readOnly: true
+            volumeAttributes:
+              csi.cert-manager.io/issuer-name: activity-ca-issuer
+              csi.cert-manager.io/issuer-kind: Issuer

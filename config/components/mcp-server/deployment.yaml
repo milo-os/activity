@@ -56,6 +56,11 @@ spec:
             # be Milo. Without it the server would aim project paths at an API
             # server that does not serve them.
             - --kubeconfig=/etc/kubernetes/milo/auth/mcp-milo-kubeconfig.yaml
+            # The assistant only forwards a caller's token over HTTPS.
+            - --tls-cert-file=/etc/activity-mcp/tls/tls.crt
+            - --tls-key-file=/etc/activity-mcp/tls/tls.key
+          # Still named http although it carries HTTPS: the Service and the
+          # NetworkPolicy address this port by name and number.
           ports:
             - name: http
               containerPort: 8080
@@ -77,14 +82,14 @@ spec:
             httpGet:
               path: /healthz
               port: http
-              scheme: HTTP
+              scheme: HTTPS
             initialDelaySeconds: 5
             periodSeconds: 10
           readinessProbe:
             httpGet:
               path: /healthz
               port: http
-              scheme: HTTP
+              scheme: HTTPS
             initialDelaySeconds: 5
             periodSeconds: 10
           volumeMounts:
@@ -93,6 +98,9 @@ spec:
               readOnly: true
             - name: trust-bundle
               mountPath: /etc/kubernetes/pki/trust
+              readOnly: true
+            - name: serving-cert
+              mountPath: /etc/activity-mcp/tls
               readOnly: true
       volumes:
         # Supplied by the deployer, not this bundle: which control plane the
@@ -107,6 +115,23 @@ spec:
         - name: trust-bundle
           configMap:
             name: datum-control-plane-trust-bundle
+        # The serving certificate, from the control plane's issuer, which the
+        # assistant trusts. It names the Service as deployed: activity-mcp in
+        # activity-system. A deployer that renames either must patch dns-names
+        # to match, or the assistant fails verification. Clusters that limit
+        # who may ask this issuer for what must allow common name
+        # activity-mcp in activity-system.
+        - name: serving-cert
+          csi:
+            driver: csi.cert-manager.io
+            readOnly: true
+            volumeAttributes:
+              csi.cert-manager.io/issuer-name: datum-control-plane
+              csi.cert-manager.io/issuer-kind: ClusterIssuer
+              csi.cert-manager.io/common-name: activity-mcp
+              csi.cert-manager.io/dns-names: activity-mcp,activity-mcp.activity-system.svc,activity-mcp.activity-system.svc.cluster.local
+              csi.cert-manager.io/key-usages: digital signature,key encipherment,server auth
+              csi.cert-manager.io/fs-group: "65532"
       # No writable volume: the docs and runbooks it serves are compiled in,
       # and nothing writes to disk.
       dnsPolicy: ClusterFirst

@@ -38,6 +38,10 @@ type MCPServerOptions struct {
 
 	// Addr is the listen address in http mode.
 	Addr string
+
+	// TLSCertFile and TLSKeyFile serve HTTPS in http mode. Both or neither.
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 // NewMCPServerOptions creates options with default values.
@@ -63,16 +67,30 @@ func (o *MCPServerOptions) AddFlags(fs *pflag.FlagSet) {
 		"MCP transport: 'stdio' for a local client, or 'http' to serve Streamable HTTP for the Patch assistant")
 	fs.StringVar(&o.Addr, "addr", o.Addr,
 		"Listen address in http mode")
+	fs.StringVar(&o.TLSCertFile, "tls-cert-file", o.TLSCertFile,
+		"In http mode, serve HTTPS with this certificate (PEM). Set with --tls-key-file. "+
+			"The assistant only forwards a caller's token over HTTPS")
+	fs.StringVar(&o.TLSKeyFile, "tls-key-file", o.TLSKeyFile,
+		"In http mode, the private key (PEM) for --tls-cert-file")
 }
 
 // Validate checks the options.
 func (o *MCPServerOptions) Validate() error {
 	switch o.Transport {
-	case mcpTransportStdio, mcpTransportHTTP:
+	case mcpTransportHTTP:
+		return o.tlsFiles().Validate()
+	case mcpTransportStdio:
+		if o.TLSCertFile != "" || o.TLSKeyFile != "" {
+			return fmt.Errorf("--tls-cert-file and --tls-key-file apply only to --transport=%s", mcpTransportHTTP)
+		}
 		return nil
 	default:
 		return fmt.Errorf("invalid --transport %q: must be %q or %q", o.Transport, mcpTransportStdio, mcpTransportHTTP)
 	}
+}
+
+func (o *MCPServerOptions) tlsFiles() httpserver.TLSFiles {
+	return httpserver.TLSFiles{CertFile: o.TLSCertFile, KeyFile: o.TLSKeyFile}
 }
 
 // NewMCPCommand creates the mcp subcommand that starts the MCP server.
@@ -104,6 +122,8 @@ Transports:
     the project's control plane, so results are scoped to that one project.
     The kubeconfig supplies only the Milo API server address and CA; its
     credentials are never used, and in-cluster config is refused.
+    With --tls-cert-file and --tls-key-file it serves HTTPS, which the
+    assistant requires before it forwards a caller's token.
     Only the activity, investigation, analytics and event tools are exposed:
     raw audit log and policy tools are not.
 
@@ -212,5 +232,5 @@ func RunMCPHTTPServer(options *MCPServerOptions) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	return httpserver.Serve(ctx, options.Addr, handler)
+	return httpserver.Serve(ctx, options.Addr, handler, options.tlsFiles())
 }

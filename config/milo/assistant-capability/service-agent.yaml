@@ -16,6 +16,15 @@ spec:
   serviceRef:
     name: activity
   phase: Published
+  # Every project has activity and events, so activity's agent should reach
+  # every project's assistant, not only those entitled to activity. This is a
+  # request: it takes effect only once the platform owner lists
+  # activity-assistant in the services operator's
+  # capabilities.entitlementFreeAgents (milo-os/service-catalog#119). Until
+  # then the agent is gated on entitlement as if this said Required, and its
+  # EntitlementWaived condition says why.
+  visibility:
+    entitlement: None
   displayName: Activity and audit history
   description: |
     Answers questions about what happened in a project: who changed a resource

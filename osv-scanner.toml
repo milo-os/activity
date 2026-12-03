@@ -31,7 +31,12 @@ reason = "Remix 2.17.5 pins turbo-stream 2.4.1; fix is turbo-stream 3.0.0, which
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 ignoreUntil = 2027-02-28
-reason = "minimatch 9.0.9 is pulled in by @remix-run/dev (devDependency of ui/example); only fix is 11.0.1, a major bump the parents do not accept; build-time only, not in the production image"
+reason = "minimatch 9.0.9 is pulled in by @react-router/fs-routes (devDependency of ui/example); only fix is 11.0.1, a major bump the parents do not accept; build-time only, not in the production image"
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-02-28
+reason = "minimatch 9.0.9 is pulled in by @react-router/fs-routes (devDependency of ui/example), which needs makeRe, removed in minimatch 11, the only fixed major; fs-routes never calls escape(), the affected function, and fs-routes 8.x still pins ^10; build-time only, not in the production image"
 
 [[IgnoredVulns]]
 id = "GHSA-3g3m-2fjr-6pw4"

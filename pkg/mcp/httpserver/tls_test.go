@@ -150,7 +150,11 @@ func TestServesPlainHTTPWithoutACertificate(t *testing.T) {
 
 func TestServeRefusesHalfATLSConfiguration(t *testing.T) {
 	for _, files := range []TLSFiles{{CertFile: "tls.crt"}, {KeyFile: "tls.key"}} {
-		err := Serve(context.Background(), "127.0.0.1:0", http.NotFoundHandler(), files)
+		// Already cancelled, so a Serve that skipped the check would return
+		// at once instead of serving until the test times out.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := Serve(ctx, "127.0.0.1:0", http.NotFoundHandler(), files)
 		if err == nil || !strings.Contains(err.Error(), "set together") {
 			t.Errorf("Serve(%+v) = %v, want an error about setting both", files, err)
 		}

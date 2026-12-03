@@ -3,5 +3,13 @@
   "extends": [
     "config:recommended",
     "github>milo-os/.github:renovate-config"
+  ],
+  "packageRules": [
+    {
+      "matchPackageNames": [
+        "chokidar"
+      ],
+      "allowedVersions": "<4.0.2 || >=5.0.0"
+    }
   ]
 }

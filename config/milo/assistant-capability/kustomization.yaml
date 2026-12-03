@@ -10,7 +10,9 @@
 # through AI-gateway endpoints.
 #
 # The service catalog copies the agent's content into each project entitled to
-# the "activity" service as a CapabilityBinding; entitlement decides who gets it.
+# the "activity" service as a CapabilityBinding. The agent asks to reach every
+# project without one (see service-agent.yaml), which the platform owner
+# grants per environment.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -18,3 +20,4 @@ resources:
   - service.yaml
   - service-agent.yaml
   - service-agent-configuration.yaml
+  - service-agent-configuration-v2.yaml

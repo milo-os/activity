@@ -21,7 +21,7 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  '@typescript-eslint/typescript-estree>minimatch': ^11.0.0
+  '@typescript-eslint/typescript-estree>minimatch': ^11.0.8
   cacache>tar: ^7.5.21
   monaco-editor>dompurify: ^3.4.17
   remark-mdx-frontmatter>toml: ^5.0.1

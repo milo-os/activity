@@ -45,22 +45,17 @@ func EvaluateAuditRulesWithResolver(
 	resolveKind KindResolver,
 	resolver UserResolver,
 ) (*EvaluationResult, error) {
-	return EvaluateAuditRulesWithEnrichment(spec, audit, resolveKind, Enrichment{Users: resolver})
-}
-
-// EvaluateAuditRulesWithEnrichment is like EvaluateAuditRules but also
-// enriches the actor and iam User links, and discloses staff actors as Datum
-// Support, using the given indexes.
-func EvaluateAuditRulesWithEnrichment(
-	spec *v1alpha1.ActivityPolicySpec,
-	audit *auditv1.Event,
-	resolveKind KindResolver,
-	enrichment Enrichment,
-) (*EvaluationResult, error) {
 	// Convert to map for CEL evaluation
 	auditMap, err := toMap(audit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert audit data: %w", err)
+	}
+
+	// Create activity builder
+	builder := &ActivityBuilder{
+		APIGroup:     spec.Resource.APIGroup,
+		Kind:         spec.Resource.Kind,
+		UserResolver: resolver,
 	}
 
 	// Try each audit rule in order
@@ -71,12 +66,8 @@ func EvaluateAuditRulesWithEnrichment(
 		}
 
 		if matched {
-			// Classify the actor before rendering, so a staff actor renders
-			// as Datum Support.
-			builder, render := enrichment.AuditBuilder(spec.Resource.APIGroup, spec.Resource.Kind, audit, auditMap)
-
 			// Generate summary
-			summary, links, err := render(rule.Summary)
+			summary, links, err := cel.EvaluateAuditSummaryMap(rule.Summary, auditMap)
 			if err != nil {
 				return nil, fmt.Errorf("failed to evaluate rule %d summary: %w", i, err)
 			}

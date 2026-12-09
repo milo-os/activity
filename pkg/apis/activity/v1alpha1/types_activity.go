@@ -58,7 +58,7 @@ type ActivitySpec struct {
 	//
 	// Values:
 	//   - "human": A person's action via kubectl, datumctl, the API, or the
-	//     console, including Datum staff shown as "Datum Support"
+	//     console
 	//   - "system": Controller reconciliation, operator actions, scheduled jobs,
 	//     and Milo ServiceAccounts (automation such as CI or Terraform)
 	//
@@ -164,8 +164,6 @@ type ActivityActor struct {
 	//   - "system": a "system:" identity, such as a platform controller or a
 	//     Kubernetes service account
 	//   - "controller": the controller that reported a Kubernetes event
-	//   - "staff": a Datum staff member acting in an organization they do not
-	//     belong to; shown only as "Datum Support"
 	//
 	// +required
 	Type string `json:"type"`
@@ -177,15 +175,12 @@ type ActivityActor struct {
 	// For system identities, this is the username without its "system:" prefix
 	// (e.g., "serviceaccount:default:my-sa").
 	// For controllers, this is the controller name.
-	// For staff, this is always "Datum Support"; the staff member's identity,
-	// including their UID, is not recorded on the activity.
 	//
 	// +required
 	Name string `json:"name"`
 
 	// UID is the unique identifier for the actor.
-	// Stable across username changes. Empty for staff actors, so individual
-	// staff members cannot be told apart or tracked.
+	// Stable across username changes.
 	//
 	// +optional
 	UID string `json:"uid,omitempty"`

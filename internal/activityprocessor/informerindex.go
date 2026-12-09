@@ -70,8 +70,7 @@ type noWatchList struct{}
 func (noWatchList) IsWatchListSemanticsUnSupported() bool { return true }
 
 // informerIndex is an informer over one Milo resource, kept as trimmed
-// objects in memory, with readiness tracking shared by the activity
-// enrichment indexes:
+// objects in memory, with readiness tracking:
 //
 //   - Until the initial sync completes, Synced is false and callers must not
 //     trust lookups.

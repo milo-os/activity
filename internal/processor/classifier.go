@@ -91,10 +91,6 @@ func resolveActor(user authnv1.UserInfo, resolver UserResolver) (v1alpha1.Activi
 		return actor, nil
 	}
 
-	// Policy hook: staff and platform actors are currently enriched like any
-	// other user. If their names or avatars should be hidden from tenants,
-	// decide that here, before the lookup, based on the actor and the
-	// activity's tenant.
 	info, ok := lookupActor(resolver, user.UID)
 	if !ok {
 		return actor, nil

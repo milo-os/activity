@@ -33,18 +33,6 @@ type EventProcessor struct {
 	// userResolver, when non-nil, enriches User-typed links with display
 	// names. Set with SetUserResolver before Run.
 	userResolver UserResolver
-
-	// staffResolver, when non-nil, keeps User-typed links from showing a
-	// staff member's display name outside their organization. Set with
-	// SetStaffResolver before Run.
-	staffResolver StaffResolver
-}
-
-// SetStaffResolver sets the resolver that keeps staff display names off
-// User-typed links in tenants the staff member does not belong to. It must be
-// called before Run.
-func (p *EventProcessor) SetStaffResolver(r StaffResolver) {
-	p.staffResolver = r
 }
 
 // SetUserResolver sets the resolver used to enrich User-typed links in
@@ -336,8 +324,7 @@ func (p *EventProcessor) buildActivity(
 	activityLinks, _ := ConvertLinks(links, nil)
 
 	// Event actors are controllers, so only iam User links are enriched here.
-	tenant := ExtractTenantFromAnnotations(event)
-	activityLinks = enrichLinks("", nil, activityLinks, p.userResolver, staffLinkFilter(p.staffResolver, tenant))
+	activityLinks = enrichLinks("", nil, activityLinks, p.userResolver)
 
 	activity := &v1alpha1.Activity{
 		TypeMeta: metav1.TypeMeta{
@@ -366,7 +353,7 @@ func (p *EventProcessor) buildActivity(
 			Links:   activityLinks,
 			Related: ResolveRelatedResources(event),
 			// Extract tenant from scope annotations; fall back to platform scope when absent.
-			Tenant: tenant,
+			Tenant: ExtractTenantFromAnnotations(event),
 			Origin: v1alpha1.ActivityOrigin{
 				Type: "event",
 				ID:   originID,

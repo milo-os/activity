@@ -327,7 +327,7 @@ func TestEnrichLinks_NonUserLinksAreNeverTouched(t *testing.T) {
 	}
 	before := append([]v1alpha1.ActivityLink(nil), links...)
 
-	got := enrichLinks("alice@x.com", &alice, links, resolver, nil)
+	got := enrichLinks("alice@x.com", &alice, links, resolver)
 
 	for i := range got {
 		if got[i] != before[i] {
@@ -343,7 +343,7 @@ func TestEnrichLinks_IAMUserLinkHydration(t *testing.T) {
 	dean := UserInfo{Name: "340583683847098198", GivenName: "Dean", FamilyName: "Gaghan"}
 	resolver := &fakeResolver{names: map[string]UserInfo{dean.Name: dean}}
 
-	got := enrichLinks("alice@x.com", nil, []v1alpha1.ActivityLink{iamUserLink(dean.Name, dean.Name)}, resolver, nil)
+	got := enrichLinks("alice@x.com", nil, []v1alpha1.ActivityLink{iamUserLink(dean.Name, dean.Name)}, resolver)
 
 	want := iamUserLink(dean.Name, dean.Name)
 	want.DisplayName = "Dean Gaghan"
@@ -357,7 +357,7 @@ func TestEnrichLinks_UserWithoutNamesGetsNoDisplayName(t *testing.T) {
 	resolver := &fakeResolver{names: map[string]UserInfo{"u-1": noName}}
 
 	links := enrichLinks("secret@x.com", &noName,
-		[]v1alpha1.ActivityLink{actorLink("secret@x.com", "secret@x.com"), iamUserLink("u-1", "u-1")}, resolver, nil)
+		[]v1alpha1.ActivityLink{actorLink("secret@x.com", "secret@x.com"), iamUserLink("u-1", "u-1")}, resolver)
 
 	for _, l := range links {
 		if l.DisplayName != "" {

@@ -22,7 +22,7 @@ type FacetSpec struct {
 	//
 	// Supported fields:
 	//   - spec.actor.name: Actor display names
-	//   - spec.actor.type: Actor types (user, serviceaccount, system, controller, staff)
+	//   - spec.actor.type: Actor types (user, serviceaccount, system, controller)
 	//   - spec.resource.apiGroup: API groups
 	//   - spec.resource.kind: Resource kinds
 	//   - spec.resource.namespace: Namespaces

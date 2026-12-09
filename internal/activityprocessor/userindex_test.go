@@ -138,7 +138,7 @@ func TestUserIndex_LookupByNameAndUID(t *testing.T) {
 	}
 
 	want := processor.UserInfo{
-		Name: "340583683847098197", UID: "uid-1", Email: "Smith@Datum.net",
+		Name: "340583683847098197", UID: "uid-1",
 		GivenName: "Smith", FamilyName: "Nelson", AvatarURL: "https://a.example/s.png",
 	}
 

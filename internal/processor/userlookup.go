@@ -18,10 +18,6 @@ type UserInfo struct {
 	// UID is the User's metadata.uid.
 	UID string
 
-	// Email is the User's spec.email. It is used only to apply the staff
-	// email-domain rule and is never copied into activities.
-	Email string
-
 	// GivenName is the User's spec.givenName.
 	GivenName string
 

@@ -30,8 +30,6 @@ const userUIDIndex = "uid"
 type cachedUser struct {
 	metav1.ObjectMeta
 
-	// Email is kept only for the staff email-domain rule.
-	Email      string
 	GivenName  string
 	FamilyName string
 	AvatarURL  string
@@ -51,7 +49,6 @@ func (u *cachedUser) userInfo() processor.UserInfo {
 	return processor.UserInfo{
 		Name:       u.Name,
 		UID:        string(u.UID),
-		Email:      u.Email,
 		GivenName:  u.GivenName,
 		FamilyName: u.FamilyName,
 		AvatarURL:  u.AvatarURL,
@@ -65,7 +62,6 @@ func trimUser(obj any) (any, error) {
 	case *cachedUser:
 		return o, nil
 	case *unstructured.Unstructured:
-		email, _, _ := unstructured.NestedString(o.Object, "spec", "email")
 		given, _, _ := unstructured.NestedString(o.Object, "spec", "givenName")
 		family, _, _ := unstructured.NestedString(o.Object, "spec", "familyName")
 		avatar, _, _ := unstructured.NestedString(o.Object, "status", "avatarUrl")
@@ -75,7 +71,6 @@ func trimUser(obj any) (any, error) {
 				UID:             o.GetUID(),
 				ResourceVersion: o.GetResourceVersion(),
 			},
-			Email:      email,
 			GivenName:  given,
 			FamilyName: family,
 			AvatarURL:  avatar,

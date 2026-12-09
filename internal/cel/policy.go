@@ -250,20 +250,13 @@ func EvaluateAuditSummary(template string, audit interface{}) (string, []Link, e
 
 // EvaluateAuditSummaryMap evaluates a summary template against an audit log entry map.
 func EvaluateAuditSummaryMap(template string, auditMap map[string]interface{}) (string, []Link, error) {
-	return EvaluateAuditSummaryVars(template, BuildAuditVars(auditMap))
-}
-
-// EvaluateAuditSummaryVars evaluates a summary template against prebuilt
-// audit variables (see BuildAuditVars). Callers use it to render with
-// variables they have adjusted, for example to hide a staff actor's identity.
-func EvaluateAuditSummaryVars(template string, vars map[string]interface{}) (string, []Link, error) {
 	collector := &linkCollector{}
 	env, err := auditEnvironment(collector)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to create audit environment: %w", err)
 	}
 
-	result, err := evaluateSummaryTemplate(env, template, vars, collector)
+	result, err := evaluateSummaryTemplate(env, template, BuildAuditVars(auditMap), collector)
 	if err != nil {
 		return "", nil, err
 	}

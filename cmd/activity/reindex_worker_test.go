@@ -45,32 +45,25 @@ func jobAfter(t *testing.T, cl client.Client, name string) v1alpha1.ReindexJob {
 
 func TestEnforceEnrichment(t *testing.T) {
 	userForbidden := errors.Join(activityprocessor.ErrIndexUnavailable, errors.New("users.iam.miloapis.com is forbidden"))
-	staffForbidden := errors.Join(activityprocessor.ErrIndexUnavailable, errors.New("groupmemberships.iam.miloapis.com is forbidden"))
 	cases := []struct {
 		name     string
 		users    error
-		staff    error
 		allow    bool
 		wantFail bool
 		wantMsg  []string
 	}{
-		{name: "both synced", wantFail: false},
+		{name: "user index synced", wantFail: false},
 		{name: "user index forbidden", users: userForbidden, wantFail: true,
 			wantMsg: []string{"actor display names are unavailable", userForbidden.Error(), allowUnenrichedEnv + "=true"}},
 		{name: "user index timeout", users: activityprocessor.ErrIndexSyncTimeout, wantFail: true},
 		{name: "user index unsynced, opt-out", users: activityprocessor.ErrIndexSyncTimeout, allow: true, wantFail: false},
-		{name: "staff indexes unsynced", staff: staffForbidden, wantFail: true,
-			wantMsg: []string{"staff memberships are unavailable", staffForbidden.Error(), "staff memberships are always required"}},
-		{name: "staff indexes unsynced, opt-out does not help", staff: staffForbidden, allow: true, wantFail: true,
-			wantMsg: []string{"even with unenriched re-indexing allowed"}},
-		{name: "both unsynced, opt-out", users: userForbidden, staff: activityprocessor.ErrIndexSyncTimeout, allow: true, wantFail: true},
+		{name: "user index forbidden, opt-out", users: userForbidden, allow: true, wantFail: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			builder, job := newReindexJobClient(t)
 			cl := builder.Build()
-			err := enforceEnrichment(context.Background(), cl, job,
-				enrichmentWaiters{users: stubIndex{err: tc.users}, staff: stubIndex{err: tc.staff}}, time.Second, tc.allow)
+			err := enforceEnrichment(context.Background(), cl, job, stubIndex{err: tc.users}, time.Second, tc.allow)
 			if (err != nil) != tc.wantFail {
 				t.Fatalf("enforceEnrichment error = %v, want failure %v", err, tc.wantFail)
 			}
@@ -84,43 +77,6 @@ func TestEnforceEnrichment(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A StaffIndex that cannot sync fails the job even with the opt-out.
-func TestEnforceEnrichment_RealStaffIndexUnsyncedFailsJob(t *testing.T) {
-	builder, job := newReindexJobClient(t)
-	cl := builder.Build()
-	staff := &activityprocessor.StaffIndex{} // no API client: never syncs
-	err := enforceEnrichment(context.Background(), cl, job, enrichmentWaiters{users: stubIndex{}, staff: staff}, time.Second, true)
-	if err == nil {
-		t.Fatal("expected failure with unsynced staff indexes")
-	}
-}
-
-func TestStaffEmailDomainsFlagAndEnv(t *testing.T) {
-	t.Setenv(staffEmailDomainsEnv, "")
-	opts, err := runRootWithArgs(t, "--staff-email-domains=datum.net,example.org", "reindex-worker", "myjob", "--nats-url=nats://n:4222")
-	if err != nil || opts == nil {
-		t.Fatalf("root command failed: %v", err)
-	}
-	if got := strings.Join(opts.StaffEmailDomains, ","); got != "datum.net,example.org" {
-		t.Errorf("StaffEmailDomains = %q", got)
-	}
-
-	t.Setenv(staffEmailDomainsEnv, "corp.example")
-	opts, err = runRootWithArgs(t, "reindex-worker", "myjob", "--nats-url=nats://n:4222")
-	if err != nil || opts == nil {
-		t.Fatalf("root command failed: %v", err)
-	}
-	if got := strings.Join(opts.StaffEmailDomains, ","); got != "corp.example" {
-		t.Errorf("StaffEmailDomains from env = %q", got)
-	}
-
-	t.Setenv(staffEmailDomainsEnv, "")
-	opts, _ = runRootWithArgs(t, "reindex-worker", "myjob", "--nats-url=nats://n:4222")
-	if got := strings.Join(opts.StaffEmailDomains, ","); got != "datum.net" {
-		t.Errorf("default StaffEmailDomains = %q", got)
 	}
 }
 
@@ -240,29 +196,5 @@ func TestFetchActiveReindexJob_ActiveJobContinues(t *testing.T) {
 	got, finished, err := fetchActiveReindexJob(context.Background(), cl, "backfill")
 	if err != nil || finished || got == nil || got.Name != "backfill" {
 		t.Fatalf("fetchActiveReindexJob = (%v, %v, %v), want the job and finished=false", got, finished, err)
-	}
-}
-
-func TestStaffRedactionModeFlagAndEnv(t *testing.T) {
-	t.Setenv(staffRedactionModeEnv, "")
-	opts, err := runRootWithArgs(t, "--staff-redaction-mode=domain-only", "reindex-worker", "myjob", "--nats-url=nats://n:4222")
-	if err != nil || opts == nil || opts.StaffRedactionMode != "domain-only" {
-		t.Fatalf("flag: opts = %+v, err = %v", opts, err)
-	}
-
-	t.Setenv(staffRedactionModeEnv, "domain-only")
-	opts, err = runRootWithArgs(t, "reindex-worker", "myjob", "--nats-url=nats://n:4222")
-	if err != nil || opts.StaffRedactionMode != "domain-only" {
-		t.Fatalf("env: opts = %+v, err = %v", opts, err)
-	}
-
-	t.Setenv(staffRedactionModeEnv, "")
-	opts, _ = runRootWithArgs(t, "reindex-worker", "myjob", "--nats-url=nats://n:4222")
-	if opts.StaffRedactionMode != "required" {
-		t.Errorf("default mode = %q, want required", opts.StaffRedactionMode)
-	}
-
-	if _, err := runRootWithArgs(t, "--staff-redaction-mode=off", "reindex-worker", "myjob", "--nats-url=nats://n:4222"); err == nil {
-		t.Error("invalid mode accepted")
 	}
 }

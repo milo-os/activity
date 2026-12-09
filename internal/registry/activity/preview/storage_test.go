@@ -7,7 +7,6 @@ import (
 
 	authnv1 "k8s.io/api/authentication/v1"
 	eventsv1 "k8s.io/api/events/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	auditv1 "k8s.io/apiserver/pkg/apis/audit/v1"
@@ -1408,12 +1407,11 @@ func autoFetchPreview(sources string) *v1alpha1.PolicyPreview {
 }
 
 // AutoFetch samples come from the caller's scope, through the same query
-// path as AuditLogQuery, so staff redaction applies (the storage layer
-// returns staff events already reduced to "Datum Support").
+// path as AuditLogQuery and EventQuery, never from platform scope.
 func TestPolicyPreviewStorage_Create_AutoFetch_UsesCallerScope(t *testing.T) {
 	mockAudit := &mockAuditLogBackend{result: &storage.QueryResult{Events: []auditv1.Event{{
 		Verb:      "create",
-		User:      authnv1.UserInfo{Username: storage.SupportActorName},
+		User:      authnv1.UserInfo{Username: "alice@acme.com"},
 		ObjectRef: &auditv1.ObjectReference{APIGroup: "networking.datumapis.com", Resource: "httpproxies", Name: "p"},
 	}}}}
 	mockEvents := &mockEventBackend{result: &storage.EventQueryResult{}}
@@ -1431,8 +1429,8 @@ func TestPolicyPreviewStorage_Create_AutoFetch_UsesCallerScope(t *testing.T) {
 		t.Errorf("event samples fetched with scopes %+v, want %+v", mockEvents.scopes, want)
 	}
 	acts := result.(*v1alpha1.PolicyPreview).Status.Activities
-	if len(acts) != 1 || acts[0].Spec.Summary != "Datum Support created HTTPProxy" {
-		t.Errorf("activities = %+v, want the redacted staff event", acts)
+	if len(acts) != 1 || acts[0].Spec.Summary != "alice@acme.com created HTTPProxy" {
+		t.Errorf("activities = %+v, want one activity from the fetched sample", acts)
 	}
 
 	// A platform caller keeps platform-wide samples.
@@ -1442,15 +1440,6 @@ func TestPolicyPreviewStorage_Create_AutoFetch_UsesCallerScope(t *testing.T) {
 	}
 	if len(mockAudit.scopes) != 1 || mockAudit.scopes[0].Type != "platform" {
 		t.Errorf("platform caller scopes = %+v", mockAudit.scopes)
-	}
-}
-
-func TestPolicyPreviewStorage_Create_AutoFetch_StaffNotReadyIs503(t *testing.T) {
-	st := NewPolicyPreviewStorage(&mockAuditLogBackend{err: storage.ErrStaffRedactionNotReady}, nil)
-	_, err := st.Create(orgCtx("acme"), autoFetchPreview("audit"), nil, &metav1.CreateOptions{})
-	status, ok := err.(*apierrors.StatusError)
-	if !ok || status.ErrStatus.Code != 503 || status.ErrStatus.Details == nil || status.ErrStatus.Details.RetryAfterSeconds == 0 {
-		t.Fatalf("error = %v, want 503 with Retry-After", err)
 	}
 }
 

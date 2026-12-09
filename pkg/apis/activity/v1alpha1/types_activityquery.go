@@ -51,7 +51,7 @@ type ActivityQuery struct {
 //
 //	spec.changeSource      - "human" or "system"
 //	spec.actor.name        - who performed the action
-//	spec.actor.type        - "user", "serviceaccount", "system", "controller", "staff"
+//	spec.actor.type        - "user", "serviceaccount", "system", "controller"
 //	spec.actor.uid         - actor's unique identifier
 //	spec.resource.apiGroup - resource API group (empty for core)
 //	spec.resource.kind     - resource kind (Deployment, Pod, etc.)

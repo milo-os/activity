@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -63,14 +62,6 @@ type ReindexWorkerOptions struct {
 	// the ACTIVITY_ALLOW_UNENRICHED environment variable or the root-level
 	// --allow-unenriched flag (see addAllowUnenrichedFlag).
 	AllowUnenriched bool
-
-	// StaffEmailDomains are treated as Datum staff while staff membership
-	// cannot be checked (root --staff-email-domains flag).
-	StaffEmailDomains []string
-
-	// StaffRedactionMode is "required" or "domain-only" (root
-	// --staff-redaction-mode flag).
-	StaffRedactionMode string
 
 	Logs *logsapi.LoggingConfiguration
 }
@@ -148,12 +139,6 @@ It should not be run manually.`,
 				}
 				options.AllowUnenriched = v
 			}
-			options.StaffEmailDomains = staffEmailDomains(cmd)
-			mode, err := staffRedactionMode(cmd)
-			if err != nil {
-				return err
-			}
-			options.StaffRedactionMode = mode
 			return runReindexWorker(cmd.Context(), options)
 		},
 	}
@@ -214,33 +199,18 @@ func RunReindexWorker(ctx context.Context, options *ReindexWorkerOptions) error 
 	}
 	job := *loaded
 
-	// Start the enrichment indexes now so they sync while NATS connects.
+	// Start the iam User index now so it syncs while NATS connects.
 	// Re-indexed activities get the same actor display names as live ones,
-	// taken from each user's current User record, and staff membership is
-	// evaluated as it is now.
-	var enrichment processor.Enrichment
-	var indexes enrichmentWaiters
+	// taken from each user's current User record.
+	var userResolver processor.UserResolver
+	var users indexWaiter
 	if userIndex, err := activityprocessor.NewUserIndex(config); err != nil {
-		indexes.users = failedIndex{err: err}
+		users = failedIndex{err: err}
 	} else {
 		userIndex.Start(ctx)
-		enrichment.Users = userIndex
-		indexes.users = userIndex
+		userResolver = userIndex
+		users = userIndex
 	}
-	var staffIndex *activityprocessor.StaffIndex
-	if options.StaffRedactionMode == activityprocessor.StaffRedactionDomainOnly {
-		activityprocessor.WarnDomainOnlyStaffRedaction("reindex-worker", activityprocessor.ResolveStaffEmailDomains(options.StaffEmailDomains))
-		staffIndex = activityprocessor.NewDomainOnlyStaffIndex(options.StaffEmailDomains)
-		indexes.staff = staffIndex
-	} else if staffIndex, err = activityprocessor.NewStaffIndex(config, options.StaffEmailDomains); err != nil {
-		staffIndex = activityprocessor.NewUnavailableStaffIndex(options.StaffEmailDomains)
-		indexes.staff = failedIndex{err: err}
-	} else {
-		staffIndex.Start(ctx)
-		indexes.staff = staffIndex
-	}
-	// Even unsynced, the staff index fails closed by email domain.
-	enrichment.Staff = staffIndex
 
 	// Initialize NATS JetStream connection
 	klog.InfoS("Connecting to NATS", "url", options.NATSURL)
@@ -261,10 +231,8 @@ func RunReindexWorker(ctx context.Context, options *ReindexWorkerOptions) error 
 	}
 
 	// Activities are replaced by name, so re-indexing without the User index
-	// would strip display names from history (allowed only with the opt-out),
-	// and re-indexing without the staff indexes could disclose staff (never
-	// allowed).
-	if err := enforceEnrichment(ctx, cl, &job, indexes, reindexUserIndexSyncTimeout, options.AllowUnenriched); err != nil {
+	// would strip display names from history (allowed only with the opt-out).
+	if err := enforceEnrichment(ctx, cl, &job, users, reindexUserIndexSyncTimeout, options.AllowUnenriched); err != nil {
 		return err
 	}
 
@@ -285,7 +253,7 @@ func RunReindexWorker(ctx context.Context, options *ReindexWorkerOptions) error 
 	// Create reindexer
 	reindexer := reindex.NewReindexer(cl, js, kindResolver, resourceResolver)
 
-	reindexer.Enrichment = enrichment
+	reindexer.UserResolver = userResolver
 
 	// Set up progress callback to update ReindexJob status
 	reindexer.OnProgress = func(progress reindex.Progress) {
@@ -432,53 +400,32 @@ func isTerminalReindexJob(job *v1alpha1.ReindexJob) bool {
 	return job.Status.Phase == v1alpha1.ReindexJobSucceeded || job.Status.Phase == v1alpha1.ReindexJobFailed
 }
 
-// indexWaiter is the part of the enrichment indexes the reindex worker
-// needs; an interface so the decision logic can be tested.
+// indexWaiter is the part of the iam User index the reindex worker needs; an
+// interface so the decision logic can be tested.
 type indexWaiter interface {
 	WaitForSync(ctx context.Context, timeout time.Duration) error
 }
 
-// enrichmentWaiters are the indexes a re-index waits for.
-type enrichmentWaiters struct {
-	// users is the iam User index (display names). Unenriched re-indexing
-	// may skip it.
-	users indexWaiter
-	// staff are the staff disclosure indexes. They are privacy-critical: a
-	// re-index always waits for them and fails if they do not sync.
-	staff indexWaiter
-}
-
-// waitForEnrichment waits for both index sets concurrently, each for up to
-// timeout. A staff index failure is always returned. A User index failure
-// is returned unless allowUnenriched is set, in which case activities are
-// re-indexed with whatever display names the User index provides.
-func waitForEnrichment(ctx context.Context, w enrichmentWaiters, timeout time.Duration, allowUnenriched bool) error {
-	var userErr, staffErr error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); userErr = w.users.WaitForSync(ctx, timeout) }()
-	go func() { defer wg.Done(); staffErr = w.staff.WaitForSync(ctx, timeout) }()
-	wg.Wait()
-
-	if staffErr != nil {
-		return fmt.Errorf("staff memberships are unavailable, and re-indexing cannot proceed without them even "+
-			"with unenriched re-indexing allowed: %w", staffErr)
-	}
-	if userErr != nil {
+// waitForEnrichment waits for the iam User index for up to timeout. A
+// failure is returned unless allowUnenriched is set, in which case
+// activities are re-indexed with whatever display names the User index
+// provides.
+func waitForEnrichment(ctx context.Context, users indexWaiter, timeout time.Duration, allowUnenriched bool) error {
+	if err := users.WaitForSync(ctx, timeout); err != nil {
 		if allowUnenriched {
-			klog.InfoS("Re-indexing without actor display names (unenriched re-indexing allowed)", "reason", userErr.Error())
+			klog.InfoS("Re-indexing without actor display names (unenriched re-indexing allowed)", "reason", err.Error())
 			return nil
 		}
-		return fmt.Errorf("actor display names are unavailable: %w", userErr)
+		return fmt.Errorf("actor display names are unavailable: %w", err)
 	}
 	return nil
 }
 
-// enforceEnrichment waits for the enrichment indexes. When one cannot sync
-// (and, for the User index, unenriched re-indexing is not allowed), it marks
-// the ReindexJob Failed with a message explaining why and returns an error.
-func enforceEnrichment(ctx context.Context, cl client.Client, job *v1alpha1.ReindexJob, w enrichmentWaiters, timeout time.Duration, allowUnenriched bool) error {
-	err := waitForEnrichment(ctx, w, timeout, allowUnenriched)
+// enforceEnrichment waits for the iam User index. When it cannot sync and
+// unenriched re-indexing is not allowed, it marks the ReindexJob Failed with
+// a message explaining why and returns an error.
+func enforceEnrichment(ctx context.Context, cl client.Client, job *v1alpha1.ReindexJob, users indexWaiter, timeout time.Duration, allowUnenriched bool) error {
+	err := waitForEnrichment(ctx, users, timeout, allowUnenriched)
 	if err == nil {
 		return nil
 	}
@@ -501,11 +448,9 @@ func (f failedIndex) WaitForSync(context.Context, time.Duration) error {
 // unenrichedFailureMessage is the ReindexJob status message for a job that
 // stopped because actor display names were unavailable.
 func unenrichedFailureMessage(err error) string {
-	return fmt.Sprintf("The job was stopped because %v. Grant get, list and watch on users.iam.miloapis.com, "+
-		"groupmemberships.iam.miloapis.com, organizationmemberships.resourcemanager.miloapis.com and "+
-		"projects.resourcemanager.miloapis.com to the reindex worker. If only display names are unavailable, setting "+
-		allowUnenrichedEnv+"=true on the reindex container in the activity-reindex-job-template ConfigMap lets the job "+
-		"run without them; staff memberships are always required.", err)
+	return fmt.Sprintf("The job was stopped because %v. Grant get, list and watch on users.iam.miloapis.com "+
+		"to the reindex worker, or set "+allowUnenrichedEnv+"=true on the reindex container in the "+
+		"activity-reindex-job-template ConfigMap to let the job run without display names.", err)
 }
 
 // updateJobPhase updates the ReindexJob phase and message, setting CompletedAt for terminal phases.

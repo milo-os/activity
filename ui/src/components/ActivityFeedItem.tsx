@@ -5,7 +5,6 @@ import type {
   TenantLinkResolver,
   TenantRenderer,
 } from "../types/activity";
-import { STAFF_ACTOR_NAME } from "../types/activity";
 import {
   ActivityFeedSummary,
   ResourceLinkClickHandler,
@@ -225,10 +224,8 @@ export function ActivityFeedItem({
   // single colSpan'd cell when expanded so the detail panel spans the full
   // table width. Tooltip primitives inherit the TooltipProvider mounted by
   // the parent ActivityFeed.
-  // Staff actors are shown only as "Datum Support", with no email or UID.
-  const isStaff = actor.type === "staff";
-  const actorVisible = isStaff ? STAFF_ACTOR_NAME : actor.displayName || actor.name;
-  const actorInitialsSource = actorVisible;
+  const actorVisible = actor.displayName || actor.name;
+  const actorInitialsSource = actor.displayName || actor.name;
 
   const avatar = (
     <div
@@ -255,10 +252,10 @@ export function ActivityFeedItem({
   const actorTooltipBody = (
     <div className="flex flex-col gap-0.5 text-xs">
       <span className="font-medium">{actorVisible}</span>
-      {!isStaff && actor.email && actor.email !== actorVisible ? (
+      {actor.email && actor.email !== actorVisible ? (
         <span className="font-mono">{actor.email}</span>
       ) : null}
-      {!isStaff && actor.uid ? (
+      {actor.uid ? (
         <span className="font-mono opacity-70">{actor.uid}</span>
       ) : null}
     </div>

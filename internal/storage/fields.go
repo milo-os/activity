@@ -75,7 +75,7 @@ func GetAuditLogFacetColumn(field string) (string, error) {
 // Keys are API field paths (as used in queries), values are human-readable descriptions.
 var ActivityFacetFields = map[string]string{
 	"spec.actor.name":         "The name of the actor who performed the action",
-	"spec.actor.type":         "The type of actor (user, serviceaccount, system, controller, staff)",
+	"spec.actor.type":         "The type of actor (user, serviceaccount, system, controller)",
 	"spec.resource.apiGroup":  "The API group of the target resource",
 	"spec.resource.kind":      "The kind of the target resource",
 	"spec.resource.namespace": "The namespace of the target resource",

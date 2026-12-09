@@ -91,9 +91,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `type` _string_ | Type indicates the actor category.<br />Values:<br />  - "user": a person<br />  - "serviceaccount": a Milo ServiceAccount<br />    ("<name>@<project>.identity.miloapis.com")<br />  - "system": a "system:" identity, such as a platform controller or a<br />    Kubernetes service account<br />  - "controller": the controller that reported a Kubernetes event<br />  - "staff": a Datum staff member acting in an organization they do not<br />    belong to; shown only as "Datum Support" |  |  |
-| `name` _string_ | Name is the display name for the actor.<br />For users, this is typically the email address.<br />For Milo ServiceAccounts, this is the account's username<br />("<name>@<project>.identity.miloapis.com").<br />For system identities, this is the username without its "system:" prefix<br />(e.g., "serviceaccount:default:my-sa").<br />For controllers, this is the controller name.<br />For staff, this is always "Datum Support"; the staff member's identity,<br />including their UID, is not recorded on the activity. |  |  |
-| `uid` _string_ | UID is the unique identifier for the actor.<br />Stable across username changes. Empty for staff actors, so individual<br />staff members cannot be told apart or tracked. |  |  |
+| `type` _string_ | Type indicates the actor category.<br />Values:<br />  - "user": a person<br />  - "serviceaccount": a Milo ServiceAccount<br />    ("<name>@<project>.identity.miloapis.com")<br />  - "system": a "system:" identity, such as a platform controller or a<br />    Kubernetes service account<br />  - "controller": the controller that reported a Kubernetes event |  |  |
+| `name` _string_ | Name is the display name for the actor.<br />For users, this is typically the email address.<br />For Milo ServiceAccounts, this is the account's username<br />("<name>@<project>.identity.miloapis.com").<br />For system identities, this is the username without its "system:" prefix<br />(e.g., "serviceaccount:default:my-sa").<br />For controllers, this is the controller name. |  |  |
+| `uid` _string_ | UID is the unique identifier for the actor.<br />Stable across username changes. |  |  |
 | `email` _string_ | Email is the actor's email address.<br />Only populated for user actors when available. |  |  |
 | `displayName` _string_ | DisplayName is the actor's human-readable name (e.g., "Smith Nelson").<br />For user actors, populated at processing time from the iam User's<br />spec.givenName and spec.familyName, sanitized and capped at 64<br />characters. Empty if no User record is found, the User has no name set,<br />or the actor is not a human user. These names are self-asserted; Name<br />and Email remain the verified identity.<br /><br />UIs SHOULD prefer DisplayName for visible text and fall back to Name<br />when DisplayName is empty. |  |  |
 | `avatarUrl` _string_ | AvatarURL is the URL of the actor's avatar image.<br />For user actors, populated at processing time from the iam User's<br />status.avatarUrl when it is an https URL. Empty if no User record is<br />found, the User has no usable avatar, or the actor is not a human user. |  |  |
@@ -345,7 +345,7 @@ Available CEL Fields:
 
 	spec.changeSource      - "human" or "system"
 	spec.actor.name        - who performed the action
-	spec.actor.type        - "user", "serviceaccount", "system", "controller", "staff"
+	spec.actor.type        - "user", "serviceaccount", "system", "controller"
 	spec.actor.uid         - actor's unique identifier
 	spec.resource.apiGroup - resource API group (empty for core)
 	spec.resource.kind     - resource kind (Deployment, Pod, etc.)
@@ -465,7 +465,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `summary` _string_ | Summary is the human-readable description of what happened.<br />Generated from ActivityPolicy templates.<br /><br />Example: "alice created HTTP proxy api-gateway" |  |  |
-| `changeSource` _string_ | ChangeSource indicates who initiated the change.<br />Used to filter human actions from system reconciliation noise.<br /><br />Values:<br />  - "human": A person's action via kubectl, datumctl, the API, or the<br />    console, including Datum staff shown as "Datum Support"<br />  - "system": Controller reconciliation, operator actions, scheduled jobs,<br />    and Milo ServiceAccounts (automation such as CI or Terraform) |  |  |
+| `changeSource` _string_ | ChangeSource indicates who initiated the change.<br />Used to filter human actions from system reconciliation noise.<br /><br />Values:<br />  - "human": A person's action via kubectl, datumctl, the API, or the<br />    console<br />  - "system": Controller reconciliation, operator actions, scheduled jobs,<br />    and Milo ServiceAccounts (automation such as CI or Terraform) |  |  |
 | `actor` _[ActivityActor](#activityactor)_ | Actor identifies who performed the action. |  |  |
 | `interface` _[ActivityInterface](#activityinterface)_ | Interface describes how the change was made: the console, a CLI, an MCP<br />server, Terraform, a controller, or the API directly.<br /><br />It is derived from the request's user agent, which the client reports<br />and nothing verifies. Treat it as a display hint only: never use it for<br />authorization, auditing decisions or alerting. |  |  |
 | `resource` _[ActivityResource](#activityresource)_ | Resource identifies the Kubernetes resource that was affected. |  |  |
@@ -586,8 +586,7 @@ _Appears in:_
 
 AutoFetchSpec configures automatic sample data retrieval. Samples are
 fetched in the caller's scope, as AuditLogQuery and EventQuery would return
-them (including Datum staff redaction); only platform-scoped callers get
-platform-wide samples.
+them; only platform-scoped callers get platform-wide samples.
 
 
 
@@ -780,7 +779,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `field` _string_ | Field is the activity field path to get distinct values for.<br /><br />Supported fields:<br />  - spec.actor.name: Actor display names<br />  - spec.actor.type: Actor types (user, serviceaccount, system, controller, staff)<br />  - spec.resource.apiGroup: API groups<br />  - spec.resource.kind: Resource kinds<br />  - spec.resource.namespace: Namespaces<br />  - spec.changeSource: Change sources (human, system)<br />  - spec.interface.type: How changes were made, as reported by the client |  |  |
+| `field` _string_ | Field is the activity field path to get distinct values for.<br /><br />Supported fields:<br />  - spec.actor.name: Actor display names<br />  - spec.actor.type: Actor types (user, serviceaccount, system, controller)<br />  - spec.resource.apiGroup: API groups<br />  - spec.resource.kind: Resource kinds<br />  - spec.resource.namespace: Namespaces<br />  - spec.changeSource: Change sources (human, system)<br />  - spec.interface.type: How changes were made, as reported by the client |  |  |
 | `limit` _integer_ | Limit is the maximum number of distinct values to return.<br />Default: 20, Maximum: 100. |  |  |
 
 

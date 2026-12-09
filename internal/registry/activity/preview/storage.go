@@ -3,7 +3,6 @@ package preview
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -97,8 +96,7 @@ func (s *PolicyPreviewStorage) Create(ctx context.Context, obj runtime.Object, c
 	if preview.Spec.AutoFetch != nil {
 		// Fetch samples in the caller's scope, exactly as AuditLogQuery and
 		// EventQuery would: an organization or project caller only sees that
-		// tenant's events, with Datum staff redacted. Platform callers keep
-		// platform-wide samples.
+		// tenant's events. Platform callers keep platform-wide samples.
 		reqUser, ok := request.UserFrom(ctx)
 		if !ok {
 			return nil, errors.NewInternalError(fmt.Errorf("no user in context"))
@@ -106,9 +104,6 @@ func (s *PolicyPreviewStorage) Create(ctx context.Context, obj runtime.Object, c
 		scopeCtx := scope.ExtractScopeFromUser(reqUser)
 
 		fetched, err := s.autoFetchInputs(ctx, &preview.Spec, scopeCtx)
-		if stderrors.Is(err, storage.ErrStaffRedactionNotReady) {
-			return nil, storage.StaffRedactionNotReadyError()
-		}
 		if err != nil {
 			return nil, errors.NewInternalError(fmt.Errorf("failed to auto-fetch sample inputs: %w", err))
 		}

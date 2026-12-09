@@ -19,13 +19,9 @@ export type ChangeSource = 'human' | 'system';
  * - serviceaccount: a Milo ServiceAccount
  * - system: a `system:` identity (platform controller, Kubernetes service account)
  * - controller: the controller that reported a Kubernetes event
- * - staff: Datum staff acting in a customer's organization, shown only as "Datum Support"
  * - machine account: legacy value
  */
-export type ActorType = 'user' | 'serviceaccount' | 'system' | 'controller' | 'staff' | 'machine account';
-
-/** Display name for staff actors; the backend records no other identity for them. */
-export const STAFF_ACTOR_NAME = 'Datum Support';
+export type ActorType = 'user' | 'serviceaccount' | 'system' | 'controller' | 'machine account';
 
 /**
  * Origin types for activity records
@@ -467,7 +463,7 @@ export const ACTIVITY_FILTER_FIELDS: ActivityFilterField[] = [
     name: 'spec.actor.type',
     type: 'enum',
     description: 'Actor type',
-    enumValues: ['user', 'serviceaccount', 'system', 'controller', 'staff'],
+    enumValues: ['user', 'serviceaccount', 'system', 'controller'],
     examples: [
       'spec.actor.type == "user"',
       'spec.actor.type == "controller"',

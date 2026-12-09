@@ -43,20 +43,6 @@ type ActivityBuilder struct {
 	// UserResolver, when non-nil, is consulted to enrich the actor and any
 	// User-typed link targets with display names and avatars.
 	UserResolver UserResolver
-
-	// SupportActor records the actor as Datum Support (see
-	// Enrichment.AuditBuilder): actor type "staff", name "Datum Support", no
-	// email, display name, avatar or actor link. The summary must have been
-	// rendered against the redacted audit map AuditBuilder returned.
-	SupportActor bool
-
-	// StaffResolver, when non-nil, keeps iam User links from showing the
-	// display name of a staff member who does not belong to the tenant.
-	StaffResolver StaffResolver
-
-	// supportCandidate identifies the staff actor's own iam User, so it is
-	// neither linked nor used for enrichment. Set by AuditBuilder.
-	supportCandidate StaffCandidate
 }
 
 // BuildFromAudit constructs an Activity from an audit event.
@@ -91,19 +77,7 @@ func (b *ActivityBuilder) BuildFromAudit(
 
 	// Classify change source and resolve actor
 	changeSource := ClassifyChangeSource(audit.User)
-	users := b.UserResolver
-	var actor v1alpha1.ActivityActor
-	var actorUser *UserInfo
-	if b.SupportActor {
-		// Staff acting for Datum: a person, shown only as Datum Support.
-		changeSource = ChangeSourceHuman
-		actor = supportActor()
-		if users != nil {
-			users = excludingUser{UserResolver: users, candidate: b.supportCandidate}
-		}
-	} else {
-		actor, actorUser = resolveActor(audit.User, users)
-	}
+	actor, actorUser := resolveActor(audit.User, b.UserResolver)
 	tenant := ExtractTenant(audit.User)
 
 	// Generate activity name
@@ -115,11 +89,7 @@ func (b *ActivityBuilder) BuildFromAudit(
 		return nil, fmt.Errorf("%w: %v", ErrActivityBuild, err)
 	}
 
-	activityLinks = enrichLinks(audit.User.Username, actorUser, activityLinks, users,
-		staffLinkFilter(b.StaffResolver, tenant))
-	if b.SupportActor {
-		activityLinks = dropSupportActorLinks(activityLinks, b.supportCandidate)
-	}
+	activityLinks = enrichLinks(audit.User.Username, actorUser, activityLinks, b.UserResolver)
 
 	return &v1alpha1.Activity{
 		TypeMeta: metav1.TypeMeta{
@@ -141,7 +111,7 @@ func (b *ActivityBuilder) BuildFromAudit(
 			Summary:      summary,
 			ChangeSource: changeSource,
 			Actor:        actor,
-			Interface:    b.auditInterface(audit),
+			Interface:    ResolveInterface(audit.User.Username, audit.UserAgent),
 			Resource: v1alpha1.ActivityResource{
 				APIGroup:   b.APIGroup,
 				APIVersion: apiVersion,
@@ -181,7 +151,6 @@ func enrichLinks(
 	actorUser *UserInfo,
 	links []v1alpha1.ActivityLink,
 	resolver UserResolver,
-	hidden func(name string, info UserInfo) bool,
 ) []v1alpha1.ActivityLink {
 	for i := range links {
 		link := &links[i]
@@ -196,25 +165,11 @@ func enrichLinks(
 			link.DisplayName = actorUser.DisplayName()
 		case resolver != nil && isUserLink(link.Resource) && link.Resource.Name != "" && link.DisplayName == "":
 			if info, ok := resolver.LookupByName(link.Resource.Name); ok {
-				if hidden != nil && hidden(link.Resource.Name, info) {
-					// A staff member outside this tenant: no name.
-					continue
-				}
 				link.DisplayName = info.DisplayName()
 			}
 		}
 	}
 	return links
-}
-
-// auditInterface is the activity's interface. For a staff actor only the type
-// is kept: a personal tool's client name could identify them.
-func (b *ActivityBuilder) auditInterface(audit *auditv1.Event) *v1alpha1.ActivityInterface {
-	iface := ResolveInterface(audit.User.Username, audit.UserAgent)
-	if b.SupportActor {
-		iface.Client = ""
-	}
-	return iface
 }
 
 // isActorLink reports whether r is the human actor's actorRef as converted by
@@ -306,8 +261,7 @@ func (b *ActivityBuilder) BuildFromEvent(
 	}
 
 	// Event actors are controllers, so only iam User links are enriched here.
-	activityLinks = enrichLinks("", nil, activityLinks, b.UserResolver,
-		staffLinkFilter(b.StaffResolver, tenant))
+	activityLinks = enrichLinks("", nil, activityLinks, b.UserResolver)
 
 	activity := &v1alpha1.Activity{
 		TypeMeta: metav1.TypeMeta{

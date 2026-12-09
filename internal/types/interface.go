@@ -54,28 +54,46 @@ func IsMiloServiceAccount(username string) bool {
 //  4. "datumctl" and "datumctl-<plugin>" are "cli"/"datumctl"; "kubectl/" is
 //     "cli"/"kubectl".
 //  5. "Terraform/" or "terraform-provider-" is "terraform"/"terraform".
-//  6. "Mozilla/" (a browser, i.e. the console) is "console".
-//  7. Any other user agent is "api", the client being its first product
-//     name (e.g. "go-http-client", "axios", "curl"); an empty user agent is
-//     "unknown".
+//  6. "datum-cloud-portal" or "datum-staff-portal" followed by a browser's
+//     product token ("Mozilla/<version>", outside any parenthesised comment)
+//     is "console", the client being that portal. Without the browser token
+//     it is the portal's server acting on its own, and falls through to
+//     rule 8.
+//  7. "Mozilla/" (a browser calling the API itself) is "console", with no
+//     client.
+//  8. Any other user agent is "api", the client being its first product
+//     name (e.g. "go-http-client", "curl", "datum-assistant",
+//     "datum-graphql-gateway"); an empty user agent is "unknown".
+//
+// Before any user-agent rule, the first product name is lowercased and a
+// trailing ".exe" is dropped, unless nothing else would remain: Windows
+// binaries carry it in the user agent client-go derives by default
+// ("datumctl.exe/v0.0.0 ..."). That includes the Terraform check in rule 2
+// and the client name in rule 8, so "curl.exe/8.7.1" is "api"/"curl".
+//
+// Comment detection in rule 6 is best effort (it counts parentheses per
+// whitespace-separated token and ignores escapes), which is enough for a
+// display hint a caller can already fake.
 //
 // Client names are lowercased and reduced to [a-z0-9._/-], at most 64
 // characters, so they are safe to show and to facet on.
 //
-// Follow-ups that would make this more accurate live in other repos:
-// auth-provider-zitadel could add the token's OAuth client_id to
-// UserInfo.Extra (a server-asserted signal for console, CLI and MCP);
-// graphql-gateway could forward the browser's user agent so console changes
-// are not labelled by the gateway's HTTP client; the assistant should set its
-// own user agent; and datum-mcp should set a user agent and use its own
-// OAuth client.
+// Datum's own clients name themselves: datum-mcp sends
+// "datum-mcp/<version> (<os>/<arch>; client=<mcp client>)", the assistant
+// "datum-assistant/<version> ...", and graphql-gateway forwards its caller's
+// user agent, or sends "datum-graphql-gateway/<version>" when there is none.
+// Still open, in other repos: auth-provider-zitadel could add the token's
+// OAuth client_id to UserInfo.Extra, a server-asserted signal for console,
+// CLI and MCP (the last needs datum-mcp to use an OAuth client of its own).
 func ClassifyInterface(username, userAgent string) (interfaceType, client string) {
 	if strings.HasPrefix(username, "system:") {
 		return InterfaceController, controllerClient(username)
 	}
 
-	product := productName(userAgent)
-	lower := strings.ToLower(product)
+	lower := strings.ToLower(productName(userAgent))
+	if trimmed := strings.TrimSuffix(lower, ".exe"); trimmed != "" {
+		lower = trimmed
+	}
 	terraform := lower == "terraform" || strings.HasPrefix(lower, "terraform-provider-")
 
 	if IsMiloServiceAccount(username) {
@@ -96,6 +114,8 @@ func ClassifyInterface(username, userAgent string) (interfaceType, client string
 		return InterfaceCLI, "kubectl"
 	case terraform:
 		return InterfaceTerraform, "terraform"
+	case (lower == "datum-cloud-portal" || lower == "datum-staff-portal") && hasBrowserToken(userAgent):
+		return InterfaceConsole, lower
 	case lower == "mozilla" && strings.Contains(firstToken(userAgent), "/"):
 		return InterfaceConsole, ""
 	default:
@@ -149,6 +169,21 @@ func firstToken(userAgent string) string {
 		return ""
 	}
 	return fields[0]
+}
+
+// hasBrowserToken reports whether a browser's product token
+// ("Mozilla/<version>") follows the user agent's first token. Tokens inside a
+// parenthesised comment are not product tokens, so "(compatible; Mozilla/5.0)"
+// does not count. Parentheses are counted per token, escapes ignored.
+func hasBrowserToken(userAgent string) bool {
+	depth := 0
+	for i, tok := range strings.Fields(userAgent) {
+		if i > 0 && depth == 0 && len(tok) > len("mozilla/") && strings.HasPrefix(strings.ToLower(tok), "mozilla/") {
+			return true
+		}
+		depth = max(0, depth+strings.Count(tok, "(")-strings.Count(tok, ")"))
+	}
+	return false
 }
 
 // productName returns the product name of the user agent's first token: the

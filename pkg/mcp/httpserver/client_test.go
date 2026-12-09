@@ -12,6 +12,8 @@ import (
 
 	"k8s.io/client-go/rest"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"go.miloapis.com/activity/pkg/mcp/tools"
 )
 
 const testToken = "caller-token"
@@ -112,6 +114,37 @@ func TestClientConfigCarriesOnlyTheCallerCredential(t *testing.T) {
 	// The base is shared by every request and must be left alone.
 	if base.BearerToken != "server-service-account-token" || base.Host != "https://api.datum.example" {
 		t.Error("ClientConfig mutated the shared base config")
+	}
+}
+
+// TestClientConfigSetsUserAgent: every read names this server, whatever the
+// base carries, so Activity records it as MCP rather than as client-go's
+// default user agent for the binary.
+func TestClientConfigSetsUserAgent(t *testing.T) {
+	base := baseConfig()
+	base.UserAgent = "something-else/1.0"
+	cfg, err := ClientConfig(base, testToken, "my-project")
+	if err != nil {
+		t.Fatalf("ClientConfig: %v", err)
+	}
+	if cfg.UserAgent != tools.UserAgent() || !strings.HasPrefix(cfg.UserAgent, "datum-activity-mcp/") {
+		t.Errorf("UserAgent = %q, want %q", cfg.UserAgent, tools.UserAgent())
+	}
+
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = r.UserAgent()
+	}))
+	defer srv.Close()
+	client, err := clientFor(&rest.Config{Host: srv.URL}, testToken, "my-project")
+	if err != nil {
+		t.Fatalf("clientFor: %v", err)
+	}
+	if err := client.RESTClient().Get().Do(context.Background()).Error(); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if got != tools.UserAgent() {
+		t.Errorf("User-Agent sent = %q, want %q", got, tools.UserAgent())
 	}
 }
 

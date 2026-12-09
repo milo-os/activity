@@ -3,6 +3,12 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -14,6 +20,7 @@ import (
 	auditv1 "k8s.io/apiserver/pkg/apis/audit/v1"
 	"k8s.io/client-go/rest"
 
+	activitytypes "go.miloapis.com/activity/internal/types"
 	"go.miloapis.com/activity/pkg/apis/activity/v1alpha1"
 	activityclient "go.miloapis.com/activity/pkg/client/clientset/versioned/typed/activity/v1alpha1"
 )
@@ -1266,4 +1273,67 @@ func TestAbsFloat(t *testing.T) {
 	}
 
 	t.Log("✓ absFloat works correctly")
+}
+
+func TestUserAgent(t *testing.T) {
+	platform := " (" + runtime.GOOS + "/" + runtime.GOARCH + ")"
+	for v, want := range map[string]string{
+		"v0.4.1":                 "datum-activity-mcp/v0.4.1",
+		"v0.4.1-3-gabc123+dirty": "datum-activity-mcp/v0.4.1-3-gabc123+dirty",
+		"v1 (x/y) z\n":           "datum-activity-mcp/v1xyz",
+		"":                       "datum-activity-mcp/dev",
+		" / ":                    "datum-activity-mcp/dev",
+	} {
+		if got := userAgent(v); got != want+platform {
+			t.Errorf("userAgent(%q) = %q, want %q", v, got, want+platform)
+		}
+	}
+
+	// The point of the string: Activity labels its own MCP server "mcp".
+	typ, client := activitytypes.ClassifyInterface("alice@example.com", UserAgent())
+	if typ != activitytypes.InterfaceMCP || client != "datum-activity-mcp" {
+		t.Errorf("ClassifyInterface(%q) = (%q, %q), want (mcp, datum-activity-mcp)", UserAgent(), typ, client)
+	}
+}
+
+// TestNewToolProviderSendsUserAgent: the stdio client must not fall back to
+// client-go's default user agent, which names the binary.
+func TestNewToolProviderSendsUserAgent(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = r.UserAgent()
+	}))
+	defer srv.Close()
+
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+current-context: test
+`, srv.URL)
+	if err := os.WriteFile(path, []byte(kubeconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	provider, err := NewToolProvider(Config{Kubeconfig: path})
+	if err != nil {
+		t.Fatalf("NewToolProvider: %v", err)
+	}
+	client, err := provider.resolve(context.Background())
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if err := client.RESTClient().Get().AbsPath("/version").Do(context.Background()).Error(); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if got != UserAgent() {
+		t.Errorf("User-Agent = %q, want %q", got, UserAgent())
+	}
 }

@@ -165,6 +165,7 @@ func ClientConfig(base *rest.Config, token, project string) (*rest.Config, error
 	}
 
 	cfg := rest.AnonymousClientConfig(rest.CopyConfig(base))
+	cfg.UserAgent = tools.UserAgent()
 	cfg.BearerToken = token
 	cfg.BearerTokenFile = ""
 	// A rate limiter on the base would be shared by every caller.

@@ -184,7 +184,8 @@ settings:
 overrides:
   '@typescript-eslint/typescript-estree>minimatch': ^11.0.8
   cacache>tar: ^7.5.21
-  monaco-editor>dompurify: ^3.4.17
+  isomorphic-dompurify>dompurify: ^3.5.0
+  monaco-editor>dompurify: ^3.5.0
   remark-mdx-frontmatter>toml: ^5.0.1
   '@babel/core@<7.29.6': ^7.29.6
   estree-util-value-to-estree@<3.3.3: ^3.3.3
@@ -2360,8 +2361,8 @@ packages:
     resolution: {integrity: sha512-yS+Q5i3hBf7GBkd4KG8a7eBNNWNGLTaEwwYWUijIYM7zrlYDM0BFXHjjPWlWZ1Rg7UaddZeIDmi9jF3HmqiQ2w==}
     engines: {node: '>=6.0.0'}
 
-  dompurify@3.4.17:
-    resolution: {integrity: sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==}
+  dompurify@3.5.1:
+    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -5895,7 +5896,7 @@ snapshots:
     dependencies:
       esutils: 2.0.3
 
-  dompurify@3.4.17:
+  dompurify@3.5.1:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -6548,7 +6549,7 @@ snapshots:
 
   isomorphic-dompurify@3.23.0:
     dependencies:
-      dompurify: 3.4.17
+      dompurify: 3.5.1
       jsdom: 30.0.1
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -6802,7 +6803,7 @@ snapshots:
 
   monaco-editor@0.57.0:
     dependencies:
-      dompurify: 3.4.17
+      dompurify: 3.5.1
       marked: 14.0.0
 
   morgan@1.12.1(supports-color@7.2.0):

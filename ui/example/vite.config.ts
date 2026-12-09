@@ -1,14 +1,15 @@
-import { vitePlugin as remix } from "@remix-run/dev";
+import { reactRouter } from "@react-router/dev/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { resolve } from "path";
 
 export default defineConfig({
+  build: {
+    target: ["chrome107", "edge107", "firefox104", "safari16"],
+  },
   plugins: [
     tailwindcss(),
-    remix({
-      ssr: true,
-    }),
+    reactRouter(),
   ],
   resolve: {
     alias: {
@@ -22,7 +23,10 @@ export default defineConfig({
     noExternal: ["@datum-cloud/activity-ui"],
   },
   optimizeDeps: {
-    exclude: ["@remix-run/react", "monaco-editor"],
+    esbuildOptions: {
+      target: ["chrome107", "edge107", "firefox104", "safari16"],
+    },
+    exclude: ["monaco-editor"],
   },
   worker: {
     format: 'es',

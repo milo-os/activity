@@ -360,7 +360,7 @@ func TestShutdownDrainsInFlightRequests(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- serve(ctx, ln, handler) }()
+	go func() { serveErr <- serve(ctx, ln, handler, TLSFiles{}) }()
 
 	type result struct {
 		body string
@@ -483,8 +483,9 @@ func TestSkillsMatchDocumentedSet(t *testing.T) {
 }
 
 // capabilityFile is the ServiceAgentConfiguration Patch reads to learn what
-// this server offers.
-const capabilityFile = "../../../config/milo/assistant-capability/service-agent-configuration.yaml"
+// this server offers: the newest version, since the newest Published one
+// wins. Point it at the next version when one is added.
+const capabilityFile = "../../../config/milo/assistant-capability/service-agent-configuration-v2.yaml"
 
 // capability is the subset of a ServiceAgentConfiguration these tests check.
 type capability struct {
@@ -497,6 +498,7 @@ type capability struct {
 		Tools struct {
 			MCPServers []struct {
 				Name         string `json:"name"`
+				Endpoint     string `json:"endpoint"`
 				ToolSelector struct {
 					Include []string `json:"include"`
 				} `json:"toolSelector"`
@@ -531,6 +533,28 @@ func loadCapability(t *testing.T) capability {
 		t.Fatalf("%s lists no tools or skills; has its shape changed?", capabilityFile)
 	}
 	return c
+}
+
+// TestCapabilityOnlyUsesHTTPS: the assistant only forwards the caller's
+// token over HTTPS, so an http URL would leave every tool unable to read as
+// the person asking.
+func TestCapabilityOnlyUsesHTTPS(t *testing.T) {
+	c := loadCapability(t)
+	var urls []string
+	for _, src := range c.Spec.Knowledge.Sources {
+		urls = append(urls, src.URL)
+	}
+	for _, s := range c.Spec.Tools.MCPServers {
+		urls = append(urls, s.Endpoint)
+	}
+	for _, skill := range c.Spec.Skills {
+		urls = append(urls, skill.Source)
+	}
+	for _, u := range urls {
+		if !strings.HasPrefix(u, "https://") {
+			t.Errorf("%s uses %q, want an https URL", capabilityFile, u)
+		}
+	}
 }
 
 func TestServesKnowledgeAndEverySkill(t *testing.T) {

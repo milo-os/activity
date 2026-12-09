@@ -1,6 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "github>milo-os/.github:renovate-config"
+  ],
+  "packageRules": [
+    {
+      "matchPackageNames": [
+        "chokidar"
+      ],
+      "allowedVersions": "<4.0.2 || >=5.0.0"
+    }
   ]
 }

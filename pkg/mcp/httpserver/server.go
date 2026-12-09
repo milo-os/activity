@@ -17,6 +17,7 @@ package httpserver
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
+	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 
 	"go.miloapis.com/activity/pkg/mcp/tools"
 )
@@ -127,19 +129,45 @@ func newMCPHandler(opts Options) http.Handler {
 	)
 }
 
+// TLSFiles names the certificate and private key Serve answers HTTPS with.
+// The zero value serves plain HTTP. The assistant refuses to send a caller's
+// token over plain HTTP, so that is only good for local runs.
+type TLSFiles struct {
+	CertFile string
+	KeyFile  string
+}
+
+// Validate rejects half a TLS configuration. Falling back to plain HTTP
+// when one file is missing would silently drop the transport security the
+// deployment asked for.
+func (t TLSFiles) Validate() error {
+	if (t.CertFile == "") != (t.KeyFile == "") {
+		return errors.New("the TLS certificate and key must be set together: " +
+			"set both to serve HTTPS, or neither to serve plain HTTP")
+	}
+	return nil
+}
+
+func (t TLSFiles) enabled() bool { return t.CertFile != "" }
+
 // Serve listens on addr and serves handler until ctx is cancelled, then shuts
-// down gracefully.
-func Serve(ctx context.Context, addr string, handler http.Handler) error {
+// down gracefully. With tlsFiles set it serves HTTPS, and reads the
+// certificate again whenever its files change, so a rotation needs no
+// restart.
+func Serve(ctx context.Context, addr string, handler http.Handler, tlsFiles TLSFiles) error {
+	if err := tlsFiles.Validate(); err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", addr, err)
 	}
-	return serve(ctx, ln, handler)
+	return serve(ctx, ln, handler, tlsFiles)
 }
 
 // serve serves handler on ln until ctx is cancelled, then drains in-flight
-// requests for up to shutdownTimeout.
-func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
+// requests for up to shutdownTimeout. It closes ln.
+func serve(ctx context.Context, ln net.Listener, handler http.Handler, tlsFiles TLSFiles) error {
 	addr := ln.Addr().String()
 	server := &http.Server{
 		Handler:           handler,
@@ -152,25 +180,63 @@ func serve(ctx context.Context, ln net.Listener, handler http.Handler) error {
 		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 
+	// The watcher stops when serve returns, whatever the reason.
+	watchCtx, stopWatching := context.WithCancel(ctx)
+	defer stopWatching()
+
+	scheme := "http"
+	// Nil without TLS, so the select below never takes its case.
+	var watchErr chan error
+	if tlsFiles.enabled() {
+		watcher, err := certwatcher.New(tlsFiles.CertFile, tlsFiles.KeyFile)
+		if err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("loading the TLS certificate: %w", err)
+		}
+		server.TLSConfig = &tls.Config{
+			MinVersion:     tls.VersionTLS12,
+			GetCertificate: watcher.GetCertificate,
+		}
+		scheme = "https"
+		watchErr = make(chan error, 1)
+		go func() { watchErr <- watcher.Start(watchCtx) }()
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
-		klog.InfoS("Serving Activity MCP over HTTP", "addr", addr, "mcp", MCPPath,
+		klog.InfoS("Serving Activity MCP", "scheme", scheme, "addr", addr, "mcp", MCPPath,
 			"knowledge", knowledgePath, "runbooks", runbookPrefix, "tools", ExposedTools)
+		if server.TLSConfig != nil {
+			// The certificate comes from TLSConfig.GetCertificate.
+			errCh <- server.ServeTLS(ln, "", "")
+			return
+		}
 		errCh <- server.Serve(ln)
 	}()
 
+	var failure error
 	select {
 	case err := <-errCh:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("serving on %s: %w", addr, err)
+			return fmt.Errorf("serving %s on %s: %w", scheme, addr, err)
 		}
 		return nil
+	case err := <-watchErr:
+		// The watcher returns early only when it cannot set up its watches,
+		// and serving on with a certificate nothing will refresh is worse than
+		// restarting. Once it is running, a failed reload is only logged and
+		// the last good certificate stays in use; the CSI driver rewrites the
+		// files well before expiry, so the next change normally recovers it.
+		if err != nil {
+			failure = fmt.Errorf("watching the TLS certificate: %w", err)
+		}
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shutting down: %w", err)
-		}
-		return nil
 	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil && failure == nil {
+		failure = fmt.Errorf("shutting down: %w", err)
+	}
+	return failure
 }

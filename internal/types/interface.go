@@ -63,7 +63,7 @@ func IsMiloServiceAccount(username string) bool {
 //     client.
 //  8. Any other user agent is "api", the client being its first product
 //     name (e.g. "go-http-client", "curl", "datum-assistant",
-//     "datum-graphql-gateway"); an empty user agent is "unknown".
+//     "graphql-gateway"); an empty user agent is "unknown".
 //
 // Before any user-agent rule, the first product name is lowercased and a
 // trailing ".exe" is dropped, unless nothing else would remain: Windows
@@ -80,8 +80,9 @@ func IsMiloServiceAccount(username string) bool {
 //
 // Datum's own clients name themselves: datum-mcp sends
 // "datum-mcp/<version> (<os>/<arch>; client=<mcp client>)", the assistant
-// "datum-assistant/<version> ...", and graphql-gateway forwards its caller's
-// user agent, or sends "datum-graphql-gateway/<version>" when there is none.
+// "datum-assistant/<version> ...", and graphql-gateway appends
+// "graphql-gateway/<version>" to its caller's user agent, or sends that alone
+// when there is none. The caller's product name therefore still comes first.
 // Still open, in other repos: auth-provider-zitadel could add the token's
 // OAuth client_id to UserInfo.Extra, a server-asserted signal for console,
 // CLI and MCP (the last needs datum-mcp to use an OAuth client of its own).

@@ -63,6 +63,7 @@ func TestClassifyInterface(t *testing.T) {
 		// Rule 6: Datum's portals, for a browser user.
 		{"cloud portal for a browser", human, "datum-cloud-portal/2.7.1 " + chrome, InterfaceConsole, "datum-cloud-portal"},
 		{"staff portal for a browser", human, "datum-staff-portal/2.7.1 " + chrome, InterfaceConsole, "datum-staff-portal"},
+		{"cloud portal through the graphql gateway", human, "datum-cloud-portal/2.7.1 " + chrome + " graphql-gateway/v1.4.0", InterfaceConsole, "datum-cloud-portal"},
 		{"cloud portal on its own", human, "datum-cloud-portal/2.7.1", InterfaceAPI, "datum-cloud-portal"},
 		{"staff portal on its own", human, "datum-staff-portal/2.7.1", InterfaceAPI, "datum-staff-portal"},
 		{"portal with another product", human, "datum-cloud-portal/2.7.1 node-fetch/3.3.2", InterfaceAPI, "datum-cloud-portal"},
@@ -85,6 +86,7 @@ func TestClassifyInterface(t *testing.T) {
 
 		// Rule 7: browsers.
 		{"chrome", human, chrome, InterfaceConsole, ""},
+		{"chrome through the graphql gateway", human, chrome + " graphql-gateway/v1.4.0", InterfaceConsole, ""},
 		{"mozilla with an empty version", human, "Mozilla/", InterfaceConsole, ""},
 		{"firefox", human, "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0", InterfaceConsole, ""},
 
@@ -93,7 +95,8 @@ func TestClassifyInterface(t *testing.T) {
 		// deliberate change.
 		{"assistant for a user", human, "datum-assistant/0.9.0 (linux/amd64)", InterfaceAPI, "datum-assistant"},
 		{"assistant housekeeping", human, "datum-assistant-controller/0.9.0 (linux/amd64)", InterfaceAPI, "datum-assistant-controller"},
-		{"graphql gateway", human, "datum-graphql-gateway/1.3.0", InterfaceAPI, "datum-graphql-gateway"},
+		{"graphql gateway on its own", human, "graphql-gateway/v1.4.0", InterfaceAPI, "graphql-gateway"},
+		{"desktop app through the graphql gateway", human, "datum-desktop/1.2.0 (darwin) graphql-gateway/v1.4.0", InterfaceAPI, "datum-desktop"},
 		{"client-go default", human, "activity/v0.0.0 (linux/amd64) kubernetes/$Format", InterfaceAPI, "activity"},
 		{"client-go default on windows", human, "activity.exe/v0.0.0 (windows/amd64) kubernetes/$Format", InterfaceAPI, "activity"},
 		{"go http client", human, "Go-http-client/1.1", InterfaceAPI, "go-http-client"},

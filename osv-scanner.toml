@@ -42,3 +42,17 @@ reason = "minimatch 9.0.9 is pulled in by @react-router/fs-routes (devDependency
 id = "GHSA-3g3m-2fjr-6pw4"
 ignoreUntil = 2027-02-28
 reason = "glob 10.5.0 is pulled in by @remix-run/dev via cacache and @npmcli/package-json (devDependency of ui/example); only fix is 14.0.2, a major bump the parents do not accept; build-time only, not in the production image"
+
+# glob 7.2.3: comes only from eslint 8.57.1 (through file-entry-cache
+# 6.0.1, flat-cache 3.2.0 and rimraf 3.0.2), a devDependency of ui used to
+# lint src/. glob 7.2.3 is the last 7.x and each parent is the last release
+# in its major. OSV lists no fix before glob 14.0.6, and rimraf 3 declares
+# ^7.1.3, so an override would force a major. flat-cache calls rimraf with
+# glob disabled, so the affected code never runs. eslint is not installed
+# with the published package, and ui/example, which the image ships through
+# pnpm deploy --prod, does not depend on it. Clearing it means moving to
+# eslint 9, whose cache (file-entry-cache 8, flat-cache 4) drops rimraf.
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-02-28
+reason = "glob 7.2.3 is pulled in by eslint 8 via file-entry-cache, flat-cache and rimraf 3 (devDependency of ui, lint only); only fix is 14.0.6, a major bump the parents do not accept, so clearing it needs eslint 9; not in the published package or the production image"

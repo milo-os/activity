@@ -129,13 +129,12 @@ tests:
     exp_rule: successful-create
     exp_summary: "Created replica set for web-frontend"
 
-  # Production copies only apiGroup/kind/name/namespace/uid into event links, so
-  # an apps/v1 object gets an empty apiGroup today. This test pins that and must
-  # change with the parity follow-up that switches events to ConvertLinks.
-  - name: "deployment-events: link apiGroup matches what production stores today"
+  # Production converts event links the way it converts audit links, so an
+  # apps/v1 object gets apiGroup "apps" split out of its apiVersion.
+  - name: "deployment-events: link apiGroup is split out of apiVersion"
     event: {reason: SuccessfulCreate, type: Normal, reportingController: deployment-controller, regarding: {apiVersion: apps/v1, kind: Deployment, namespace: default, name: web-frontend}}
     exp_links:
-      - {marker: web-frontend, apiGroup: "", kind: Deployment, namespace: default, name: web-frontend}
+      - {marker: web-frontend, apiGroup: apps, kind: Deployment, namespace: default, name: web-frontend}
 
   # routing
   - name: "an event about a kind with no event policy is not an activity"

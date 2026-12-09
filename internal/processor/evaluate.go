@@ -33,6 +33,18 @@ func EvaluateAuditRules(
 	audit *auditv1.Event,
 	resolveKind KindResolver,
 ) (*EvaluationResult, error) {
+	return EvaluateAuditRulesWithResolver(spec, audit, resolveKind, nil)
+}
+
+// EvaluateAuditRulesWithResolver is like EvaluateAuditRules but also enriches
+// the resulting Activity's actor and User-typed links via resolver. A nil
+// resolver disables enrichment.
+func EvaluateAuditRulesWithResolver(
+	spec *v1alpha1.ActivityPolicySpec,
+	audit *auditv1.Event,
+	resolveKind KindResolver,
+	resolver UserResolver,
+) (*EvaluationResult, error) {
 	// Convert to map for CEL evaluation
 	auditMap, err := toMap(audit)
 	if err != nil {
@@ -41,8 +53,9 @@ func EvaluateAuditRules(
 
 	// Create activity builder
 	builder := &ActivityBuilder{
-		APIGroup: spec.Resource.APIGroup,
-		Kind:     spec.Resource.Kind,
+		APIGroup:     spec.Resource.APIGroup,
+		Kind:         spec.Resource.Kind,
+		UserResolver: resolver,
 	}
 
 	// Try each audit rule in order
@@ -88,6 +101,18 @@ func EvaluateEventRules(
 	eventData interface{},
 	resolveKind KindResolver,
 ) (*EvaluationResult, error) {
+	return EvaluateEventRulesWithResolver(spec, eventData, resolveKind, nil)
+}
+
+// EvaluateEventRulesWithResolver is like EvaluateEventRules but also enriches
+// the resulting Activity's User-typed links via resolver. A nil resolver
+// disables enrichment.
+func EvaluateEventRulesWithResolver(
+	spec *v1alpha1.ActivityPolicySpec,
+	eventData interface{},
+	resolveKind KindResolver,
+	resolver UserResolver,
+) (*EvaluationResult, error) {
 	// Convert event data to map if needed
 	eventMap, err := toMap(eventData)
 	if err != nil {
@@ -100,8 +125,9 @@ func EvaluateEventRules(
 
 	// Create activity builder
 	builder := &ActivityBuilder{
-		APIGroup: spec.Resource.APIGroup,
-		Kind:     spec.Resource.Kind,
+		APIGroup:     spec.Resource.APIGroup,
+		Kind:         spec.Resource.Kind,
+		UserResolver: resolver,
 	}
 
 	// Try each event rule in order

@@ -193,6 +193,11 @@ func registerMetrics(reg prometheus.Registerer) error {
 			return err
 		}
 	}
+	for _, c := range currentIndexMetrics().collectors() {
+		if err := reg.Register(c); err != nil {
+			return err
+		}
+	}
 	return processor.RegisterDLQMetrics(reg)
 }
 
@@ -271,6 +276,10 @@ func DefaultConfig() Config {
 	}
 }
 
+// userIndexSyncTimeout bounds how long startup waits for the iam User index
+// before processing begins without display names.
+const userIndexSyncTimeout = 5 * time.Second
+
 // Processor consumes audit events from NATS, evaluates ActivityPolicies,
 // and publishes Activity resources to NATS for downstream consumption.
 type Processor struct {
@@ -305,6 +314,10 @@ type Processor struct {
 
 	// dlqRetryController handles automatic retry of DLQ events.
 	dlqRetryController *DLQRetryController
+
+	// userResolver enriches actors and iam User links with display names
+	// and avatars. nil disables enrichment.
+	userResolver processor.UserResolver
 
 	wg     sync.WaitGroup
 	ctx    context.Context
@@ -387,6 +400,19 @@ func (p *Processor) Start(ctx context.Context) error {
 	}
 
 	klog.InfoS("ActivityPolicy cache synced")
+
+	// Start the iam User index in the background. It never blocks startup:
+	// until it syncs (or if it cannot list Users), activities are emitted
+	// without actor display names.
+	var userIndex *UserIndex
+	userIndexStart := time.Now()
+	if idx, err := NewUserIndex(p.restConfig); err != nil {
+		klog.ErrorS(err, "Failed to create iam User index; activities will be emitted without actor display names")
+	} else {
+		userIndex = idx
+		userIndex.Start(ctx)
+		p.userResolver = userIndex
+	}
 
 	// Create controller-runtime client for event emission
 	k8sClient, err := client.New(p.restConfig, client.Options{
@@ -539,6 +565,16 @@ func (p *Processor) Start(ctx context.Context) error {
 		)
 	}
 
+	// The User index gets a short, bounded head start so activities produced
+	// right after a restart are enriched; display names are optional, so
+	// startup proceeds without it.
+	if userIndex != nil {
+		if err := userIndex.WaitForSync(ctx, userIndexSyncTimeout-time.Since(userIndexStart)); err != nil {
+			klog.InfoS("Starting without actor display names; the iam User index keeps retrying and enrichment starts once it syncs",
+				"reason", err.Error())
+		}
+	}
+
 	klog.InfoS("Activity processor starting",
 		"stream", p.config.NATSStreamName,
 		"consumer", p.config.ConsumerName,
@@ -578,6 +614,9 @@ func (p *Processor) Start(ctx context.Context) error {
 			p.config.BatchSize,
 			p.dlqPublisher,
 		)
+		if p.userResolver != nil {
+			p.eventProcessor.SetUserResolver(p.userResolver)
+		}
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
@@ -1158,7 +1197,7 @@ func (p *Processor) processMessage(msg *nats.Msg) error {
 
 // evaluateCompiledAuditRules evaluates audit rules using pre-compiled CEL programs.
 func (p *Processor) evaluateCompiledAuditRules(policy *CompiledPolicy, auditMap map[string]any, audit *auditv1.Event) (*v1alpha1.Activity, int, error) {
-	return EvaluateCompiledAuditRules(policy, auditMap, audit, p.resourceToKind)
+	return EvaluateCompiledAuditRulesWithResolver(policy, auditMap, audit, p.resourceToKind, p.userResolver)
 }
 
 // reEvaluateDeadLetter re-runs audit policy evaluation against a dead-letter

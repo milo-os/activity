@@ -280,13 +280,13 @@ func TestPolicyTestEventDrift(t *testing.T) {
 		wantLinks   []v1alpha1.ActivityLink
 	}{
 		{
-			name:        "link with apiVersion only: live path leaves apiGroup and apiVersion empty",
+			name:        "link with apiVersion only: apiGroup and version are split out of apiVersion",
 			event:       event("Programmed", "regarding", proxy),
 			wantPolicy:  "a-proxies",
 			wantRule:    "programmed",
 			wantSkipped: "by-label",
 			wantLinks: []v1alpha1.ActivityLink{
-				{Marker: "edge", Resource: v1alpha1.ActivityResource{Kind: "HTTPProxy", Name: "edge", Namespace: "default", UID: "proxy-1"}},
+				{Marker: "edge", Resource: v1alpha1.ActivityResource{APIGroup: "networking.datumapis.com", APIVersion: "v1alpha", Kind: "HTTPProxy", Name: "edge", Namespace: "default", UID: "proxy-1"}},
 			},
 		},
 		{
@@ -308,8 +308,8 @@ func TestPolicyTestEventDrift(t *testing.T) {
 			wantPolicy: "pods",
 			wantRule:   "scheduled",
 			wantLinks: []v1alpha1.ActivityLink{
-				{Marker: "web-0", Resource: v1alpha1.ActivityResource{Kind: "Pod", Name: "web-0", Namespace: "default"}},
-				{Marker: "edge-controller", Resource: v1alpha1.ActivityResource{Name: "edge-controller"}},
+				{Marker: "web-0", Resource: v1alpha1.ActivityResource{APIVersion: "v1", Kind: "Pod", Name: "web-0", Namespace: "default"}},
+				{Marker: "edge-controller", Resource: v1alpha1.ActivityResource{Kind: "controller", Name: "edge-controller"}},
 			},
 		},
 		{

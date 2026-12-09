@@ -31,6 +31,12 @@ type Reindexer struct {
 
 	// OnProgress is called after each batch with updated progress information
 	OnProgress func(Progress)
+
+	// UserResolver enriches regenerated activities with iam User display
+	// names and avatars, the same way the live processor does, so
+	// re-indexing backfills them for historical activities. nil disables
+	// enrichment.
+	UserResolver processor.UserResolver
 }
 
 // Options configures a re-indexing operation.

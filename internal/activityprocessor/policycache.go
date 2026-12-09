@@ -470,6 +470,19 @@ func EvaluateCompiledAuditRules(
 	audit *auditv1.Event,
 	resolveKind processor.KindResolver,
 ) (*v1alpha1.Activity, int, error) {
+	return EvaluateCompiledAuditRulesWithResolver(policy, auditMap, audit, resolveKind, nil)
+}
+
+// EvaluateCompiledAuditRulesWithResolver is like EvaluateCompiledAuditRules
+// but also enriches the actor and iam User links with display names via
+// users. A nil resolver disables enrichment.
+func EvaluateCompiledAuditRulesWithResolver(
+	policy *CompiledPolicy,
+	auditMap map[string]any,
+	audit *auditv1.Event,
+	resolveKind processor.KindResolver,
+	users processor.UserResolver,
+) (*v1alpha1.Activity, int, error) {
 	for i := range policy.AuditRules {
 		rule := &policy.AuditRules[i]
 		if !rule.Valid {
@@ -491,8 +504,9 @@ func EvaluateCompiledAuditRules(
 			}
 
 			builder := &processor.ActivityBuilder{
-				APIGroup: policy.APIGroup,
-				Kind:     policy.Kind,
+				APIGroup:     policy.APIGroup,
+				Kind:         policy.Kind,
+				UserResolver: users,
 			}
 			activity, err := builder.BuildFromAudit(audit, summary, links, resolveKind)
 			if err != nil {

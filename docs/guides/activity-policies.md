@@ -181,8 +181,9 @@ back here when you need a specific field.
 | Variable | Type | Description |
 |----------|------|-------------|
 | `actor` | string | Convenience shorthand for `audit.user.username` |
-| `actorRef` | map | Actor reference with `type` and `name` keys, for use with `link()` |
+| `actorRef` | map | Actor reference with `type` (`user`, `serviceaccount`, `system`) and `name` keys, for use with `link()` |
 | `audit.user.username` | string | Username (e.g., `alice@example.com`, `system:serviceaccount:default:my-sa`) |
+| `interface` | map | How the change was made: `type` (`console`, `cli`, `mcp`, `api`, `controller`, `terraform`, `unknown`) and `client` (e.g. `datumctl`). Reported by the client's user agent and not verified: fine for display, never for decisions |
 
 **What was affected**
 
@@ -214,6 +215,7 @@ back here when you need a specific field.
 |----------|------|-------------|
 | `actor` | string | Resolved from `event.reportingController`, falling back to `event.source.component` |
 | `actorRef` | map | Actor reference with `type: "controller"` and the controller name |
+| `interface` | map | Always `type: "controller"`, with the reporting controller as `client` |
 
 **What was affected**
 
@@ -265,7 +267,12 @@ accounts:
 ```
 
 This pattern appears throughout the built-in example policies and is the
-recommended default.
+recommended default. A bare `{{ actor }}` for a human user is linked the same
+way automatically.
+
+Milo ServiceAccounts (`<name>@<project>.identity.miloapis.com`) have
+`actorRef.type` `serviceaccount`; their activities are recorded with actor
+type `serviceaccount` and change source `system`.
 
 ### Referencing resource names and fields
 
@@ -483,6 +490,10 @@ so you can see exactly what would appear in the activity feed.
 Instead of constructing sample inputs by hand, you can ask the API server to
 fetch real samples from the last N hours of activity data. This is useful when
 you want to verify a policy against actual traffic for your resource type.
+
+`autoFetch` samples come from your own scope: an organization or project
+caller gets that tenant's events only; only platform callers get
+platform-wide samples. (Earlier versions always sampled platform-wide.)
 
 `autoFetch` is mutually exclusive with manual `inputs` — provide one or the
 other, not both.

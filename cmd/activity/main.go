@@ -55,6 +55,8 @@ Connects to ClickHouse to query historical audit events and exposes them as
 AuditLogQuery resources accessible through kubectl or any Kubernetes client.`,
 	}
 
+	addAllowUnenrichedFlag(cmd)
+
 	cmd.AddCommand(NewServeCommand())
 	cmd.AddCommand(NewControllerManagerCommand())
 	cmd.AddCommand(NewProcessorCommand())

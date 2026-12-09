@@ -219,12 +219,12 @@ Act on `warnings[].type`:
 - Re-run until all tests pass. Report the final result, including any test you
   could not make pass.
 
-### Known parity limit
-Event-rule links reproduce what production emits today: only
-`apiGroup`/`kind`/`name`/`namespace`/`uid` are copied from the link map, so an
-object with only `apiVersion` gives an empty `apiGroup`. Assert that, not the
-value you'd prefer. A follow-up change will fix production and the tool
-together.
+### Links to expect
+- Event-rule links are converted like audit links: an object with only
+  `apiVersion` (e.g. `apps/v1`) gets its `apiGroup` split out of it.
+- A bare `{{ actor }}` for a human user produces a link to the actor
+  (`kind: user`, `name` the username), the same as
+  `{{ link(actor, actorRef) }}`. Include it in `exp_links`.
 
 ## 5. Set up Taskfile and GitHub Actions CI in a repository
 

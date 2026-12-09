@@ -22,3 +22,9 @@ rules:
 - apiGroups: ["activity.miloapis.com"]
   resources: ["auditlogqueries", "eventqueries"]
   verbs: ["create"]
+
+# Watch Milo iam Users to enrich re-indexed activities with actor display
+# names and avatars. Optional: without it activities are re-indexed unenriched.
+- apiGroups: ["iam.miloapis.com"]
+  resources: ["users"]
+  verbs: ["get", "list", "watch"]

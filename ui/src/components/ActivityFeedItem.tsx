@@ -82,8 +82,10 @@ function getActorAvatarClasses(actorType: string, compact: boolean): string {
     case "user":
       return cn(baseClasses, "bg-primary text-primary-foreground");
     case "controller":
+    case "system":
       return cn(baseClasses, "bg-secondary text-secondary-foreground");
     case "machine account":
+    case "serviceaccount":
       return cn(baseClasses, "bg-muted text-muted-foreground");
     default:
       return cn(baseClasses, "bg-muted text-muted-foreground");
@@ -233,9 +235,9 @@ export function ActivityFeedItem({
       )}
       onClick={onActorClick ? handleActorClick : undefined}
     >
-      {actor.type === "controller" ? (
+      {actor.type === "controller" || actor.type === "system" ? (
         <span className="text-xs">⚙</span>
-      ) : actor.type === "machine account" ? (
+      ) : actor.type === "machine account" || actor.type === "serviceaccount" ? (
         <span className="text-xs">🤖</span>
       ) : (
         <span className="uppercase">

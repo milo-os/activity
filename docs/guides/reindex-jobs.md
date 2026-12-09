@@ -34,6 +34,12 @@ the full history for the policies and time range you selected.
 The job runs once and cannot be re-run. To re-process the same time range
 again, create a new ReindexJob.
 
+Re-indexed activities replace the existing ones for the same events, including
+the actor's display name and avatar. These are taken from each user's iam User
+record as it is when the job runs, so a reindex also refreshes display names
+to users' current values. If the worker cannot read iam Users, the job fails
+rather than replacing enriched activities with unenriched ones (see below).
+
 ## Creating a ReindexJob
 
 ### Minimal example
@@ -247,9 +253,32 @@ Common causes:
 - The time range extends beyond the 60-day retention window
 - A policy named in `policySelector.names` does not exist
 - Processing was interrupted due to resource pressure
+- Actor display names are unavailable: the worker could not list iam Users
+  (`get`, `list` and `watch` on `users.iam.miloapis.com` stayed denied for
+  more than about 10 seconds, or the list did not load within 60 seconds).
+  Fix the access, or opt out as described below
 
 Failed jobs are not retried automatically. Create a new ReindexJob to try
 again, adjusting the spec to address the root cause.
+
+### Re-indexing without display names
+
+To re-index even when actor display names are unavailable, set
+`ACTIVITY_ALLOW_UNENRICHED=true` on the `reindex` container in the
+`activity-reindex-job-template` ConfigMap:
+
+```yaml
+      containers:
+        - name: reindex
+          env:
+            - name: ACTIVITY_ALLOW_UNENRICHED
+              value: "true"
+```
+
+Adding `--allow-unenriched` to the container's `args` works too. This
+setting lives in the job template, so it applies to every ReindexJob in the
+cluster until you remove it, and activities re-indexed while names are
+unavailable lose any display names they had.
 
 ## Known limitation: control plane events
 

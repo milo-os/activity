@@ -473,14 +473,16 @@ func (e *Evaluator) eventChain(
 				return
 			}
 
+			// The live event path (EventProcessor.buildActivity) converts
+			// links with processor.ConvertLinks and no kind resolver, exactly
+			// as BuildFromEvent does here.
 			builder := &processor.ActivityBuilder{APIGroup: policy.APIGroup, Kind: policy.Kind}
-			activity, err := builder.BuildFromEvent(rawEvent, summary, nil, nil)
+			activity, err := builder.BuildFromEvent(rawEvent, summary, links, nil)
 			if err != nil {
-				// Unreachable without links or a resolver; keep the error visible anyway.
+				// Unreachable without a resolver; keep the error visible anyway.
 				ev.Errors = append(ev.Errors, EvaluationError{Policy: policy.Name, RuleType: "event", Rule: ruleNameAt(specRules, i), Message: err.Error()})
 				return
 			}
-			activity.Spec.Links = productionEventLinks(links)
 
 			ev.Matched = true
 			ev.MatchedPolicy = policy.Name
@@ -490,31 +492,6 @@ func (e *Evaluator) eventChain(
 			return
 		}
 	}
-}
-
-// productionEventLinks reproduces EventProcessor.buildActivity's link
-// conversion, which copies only apiGroup/kind/name/namespace/uid from the
-// link() target. Unlike the audit path (processor.ConvertLinks) it does not
-// split apiGroup out of apiVersion or fall back to metadata.name, so e.g.
-// link(x, event.regarding) with only apiVersion set yields an empty apiGroup.
-//
-// TODO(parity-followup): once the live event path uses processor.ConvertLinks,
-// replace this with ConvertLinks(links, nil) and update the drift tests.
-func productionEventLinks(links []cel.Link) []v1alpha1.ActivityLink {
-	var out []v1alpha1.ActivityLink
-	for _, link := range links {
-		out = append(out, v1alpha1.ActivityLink{
-			Marker: link.Marker,
-			Resource: v1alpha1.ActivityResource{
-				APIGroup:  stringField(link.Resource, "apiGroup"),
-				Kind:      stringField(link.Resource, "kind"),
-				Name:      stringField(link.Resource, "name"),
-				Namespace: stringField(link.Resource, "namespace"),
-				UID:       stringField(link.Resource, "uid"),
-			},
-		})
-	}
-	return out
 }
 
 // auditToMap mirrors the processor's JSON round-trip conversion.
@@ -528,11 +505,6 @@ func auditToMap(audit *auditv1.Event) (map[string]any, error) {
 		return nil, err
 	}
 	return m, nil
-}
-
-func stringField(m map[string]any, key string) string {
-	s, _ := m[key].(string)
-	return s
 }
 
 func formatGroupKind(apiGroup, kind string) string {

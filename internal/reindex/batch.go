@@ -149,7 +149,7 @@ func (r *Reindexer) evaluateAuditBatch(ctx context.Context, batch []*auditv1.Eve
 
 		// Try each policy (first match wins)
 		for _, policy := range compiledPolicies {
-			activity, _, err := activityprocessor.EvaluateCompiledAuditRules(policy, auditMap, audit, r.kindResolver)
+			activity, _, err := activityprocessor.EvaluateCompiledAuditRulesWithResolver(policy, auditMap, audit, r.kindResolver, r.UserResolver)
 			if err != nil {
 				klog.ErrorS(err, "Failed to evaluate compiled audit rules",
 					"policy", policy.Name,
@@ -221,8 +221,9 @@ func (r *Reindexer) evaluateEventBatch(ctx context.Context, batch []map[string]i
 
 		// Build the Activity from the matched result
 		builder := &processor.ActivityBuilder{
-			APIGroup: matched.APIGroup,
-			Kind:     matched.Kind,
+			APIGroup:     matched.APIGroup,
+			Kind:         matched.Kind,
+			UserResolver: r.UserResolver,
 		}
 		activity, err := builder.BuildFromEvent(eventMap, matched.Summary, matched.Links, r.kindResolver)
 		if err != nil {

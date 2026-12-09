@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -21,6 +23,7 @@ import (
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"go.miloapis.com/activity/internal/activityprocessor"
 	"go.miloapis.com/activity/internal/controller"
 	"go.miloapis.com/activity/internal/processor"
 	"go.miloapis.com/activity/internal/reindex"
@@ -30,6 +33,11 @@ import (
 
 const (
 	retentionWindow = 60 * 24 * time.Hour
+
+	// reindexUserIndexSyncTimeout bounds how long a re-index waits for the iam
+	// User index to sync. Unless unenriched re-indexing is allowed, the job
+	// fails if the index has not synced by then.
+	reindexUserIndexSyncTimeout = 60 * time.Second
 )
 
 // ReindexWorkerOptions contains configuration for the reindex worker.
@@ -42,21 +50,53 @@ type ReindexWorkerOptions struct {
 	Kubeconfig string
 
 	// NATS configuration (required for publishing activities)
-	NATSURL        string
-	NATSTLSEnabled bool
+	NATSURL         string
+	NATSTLSEnabled  bool
 	NATSTLSCertFile string
 	NATSTLSKeyFile  string
 	NATSTLSCAFile   string
+
+	// AllowUnenriched lets the job run without actor display names when the
+	// iam User index cannot sync. Off by default, so a re-index never
+	// silently replaces enriched history with unenriched activities. Set by
+	// the ACTIVITY_ALLOW_UNENRICHED environment variable or the root-level
+	// --allow-unenriched flag (see addAllowUnenrichedFlag).
+	AllowUnenriched bool
 
 	Logs *logsapi.LoggingConfiguration
 }
 
 // NewReindexWorkerOptions creates options with default values.
 func NewReindexWorkerOptions() *ReindexWorkerOptions {
+	allow, _ := strconv.ParseBool(os.Getenv(allowUnenrichedEnv))
 	return &ReindexWorkerOptions{
-		Logs: logsapi.NewLoggingConfiguration(),
+		AllowUnenriched: allow,
+		Logs:            logsapi.NewLoggingConfiguration(),
 	}
 }
+
+const (
+	// allowUnenrichedFlag and allowUnenrichedEnv opt a re-index into running
+	// without actor display names.
+	allowUnenrichedFlag = "allow-unenriched"
+	allowUnenrichedEnv  = "ACTIVITY_ALLOW_UNENRICHED"
+)
+
+// addAllowUnenrichedFlag registers --allow-unenriched as a persistent flag on
+// the root command. The controller places job template args before the
+// reindex-worker subcommand, and cobra can only tell that a bare flag in that
+// position takes no value if the root command knows it is a bool; registered
+// on the subcommand alone, "--allow-unenriched reindex-worker" would consume
+// "reindex-worker" as the flag's value.
+func addAllowUnenrichedFlag(root *cobra.Command) {
+	root.PersistentFlags().Bool(allowUnenrichedFlag, false,
+		"reindex-worker only: re-index without actor display names if the iam User index cannot sync. "+
+			"By default the job fails instead, so enriched history is never overwritten with unenriched activities. "+
+			"Also settable with "+allowUnenrichedEnv+"=true.")
+}
+
+// runReindexWorker is RunReindexWorker, replaceable in tests.
+var runReindexWorker = RunReindexWorker
 
 // AddFlags adds reindex worker flags to the command.
 func (o *ReindexWorkerOptions) AddFlags(fs *pflag.FlagSet) {
@@ -92,7 +132,14 @@ It should not be run manually.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			options.JobName = args[0]
-			return RunReindexWorker(cmd.Context(), options)
+			if f := cmd.Flags().Lookup(allowUnenrichedFlag); f != nil && f.Changed {
+				v, err := strconv.ParseBool(f.Value.String())
+				if err != nil {
+					return fmt.Errorf("invalid --%s: %w", allowUnenrichedFlag, err)
+				}
+				options.AllowUnenriched = v
+			}
+			return runReindexWorker(cmd.Context(), options)
 		},
 	}
 
@@ -143,12 +190,27 @@ func RunReindexWorker(ctx context.Context, options *ReindexWorkerOptions) error 
 	}
 
 	// Fetch the ReindexJob resource
-	var job v1alpha1.ReindexJob
-	if err := cl.Get(ctx, types.NamespacedName{Name: options.JobName}, &job); err != nil {
-		return fmt.Errorf("failed to fetch ReindexJob %s: %w", options.JobName, err)
+	loaded, finished, err := fetchActiveReindexJob(ctx, cl, options.JobName)
+	if err != nil {
+		return err
 	}
+	if finished {
+		return nil
+	}
+	job := *loaded
 
-	klog.InfoS("Loaded ReindexJob", "name", job.Name, "generation", job.Generation)
+	// Start the iam User index now so it syncs while NATS connects.
+	// Re-indexed activities get the same actor display names as live ones,
+	// taken from each user's current User record.
+	var userResolver processor.UserResolver
+	var users indexWaiter
+	if userIndex, err := activityprocessor.NewUserIndex(config); err != nil {
+		users = failedIndex{err: err}
+	} else {
+		userIndex.Start(ctx)
+		userResolver = userIndex
+		users = userIndex
+	}
 
 	// Initialize NATS JetStream connection
 	klog.InfoS("Connecting to NATS", "url", options.NATSURL)
@@ -168,6 +230,12 @@ func RunReindexWorker(ctx context.Context, options *ReindexWorkerOptions) error 
 		return fmt.Errorf("failed to get JetStream context: %w", err)
 	}
 
+	// Activities are replaced by name, so re-indexing without the User index
+	// would strip display names from history (allowed only with the opt-out).
+	if err := enforceEnrichment(ctx, cl, &job, users, reindexUserIndexSyncTimeout, options.AllowUnenriched); err != nil {
+		return err
+	}
+
 	// Update status to Running
 	if err := updateJobPhase(ctx, cl, &job, v1alpha1.ReindexJobRunning, "Re-indexing in progress"); err != nil {
 		return fmt.Errorf("failed to update status to Running: %w", err)
@@ -184,6 +252,8 @@ func RunReindexWorker(ctx context.Context, options *ReindexWorkerOptions) error 
 
 	// Create reindexer
 	reindexer := reindex.NewReindexer(cl, js, kindResolver, resourceResolver)
+
+	reindexer.UserResolver = userResolver
 
 	// Set up progress callback to update ReindexJob status
 	reindexer.OnProgress = func(progress reindex.Progress) {
@@ -305,6 +375,82 @@ func RunReindexWorker(ctx context.Context, options *ReindexWorkerOptions) error 
 	}
 
 	return nil
+}
+
+// fetchActiveReindexJob loads the ReindexJob. finished is true when the job
+// has already Succeeded or Failed: the Job may restart this pod
+// (BackoffLimit, RestartPolicyOnFailure) after the worker finished, and a
+// terminal ReindexJob is final, so the worker must exit cleanly without
+// touching its status. That keeps a Failed job from flipping back to Running.
+func fetchActiveReindexJob(ctx context.Context, cl client.Client, name string) (job *v1alpha1.ReindexJob, finished bool, err error) {
+	job = &v1alpha1.ReindexJob{}
+	if err := cl.Get(ctx, types.NamespacedName{Name: name}, job); err != nil {
+		return nil, false, fmt.Errorf("failed to fetch ReindexJob %s: %w", name, err)
+	}
+	klog.InfoS("Loaded ReindexJob", "name", job.Name, "generation", job.Generation)
+	if isTerminalReindexJob(job) {
+		klog.InfoS("ReindexJob already finished; exiting without changes", "name", job.Name, "phase", job.Status.Phase)
+		return job, true, nil
+	}
+	return job, false, nil
+}
+
+// isTerminalReindexJob reports whether the job has already Succeeded or Failed.
+func isTerminalReindexJob(job *v1alpha1.ReindexJob) bool {
+	return job.Status.Phase == v1alpha1.ReindexJobSucceeded || job.Status.Phase == v1alpha1.ReindexJobFailed
+}
+
+// indexWaiter is the part of the iam User index the reindex worker needs; an
+// interface so the decision logic can be tested.
+type indexWaiter interface {
+	WaitForSync(ctx context.Context, timeout time.Duration) error
+}
+
+// waitForEnrichment waits for the iam User index for up to timeout. A
+// failure is returned unless allowUnenriched is set, in which case
+// activities are re-indexed with whatever display names the User index
+// provides.
+func waitForEnrichment(ctx context.Context, users indexWaiter, timeout time.Duration, allowUnenriched bool) error {
+	if err := users.WaitForSync(ctx, timeout); err != nil {
+		if allowUnenriched {
+			klog.InfoS("Re-indexing without actor display names (unenriched re-indexing allowed)", "reason", err.Error())
+			return nil
+		}
+		return fmt.Errorf("actor display names are unavailable: %w", err)
+	}
+	return nil
+}
+
+// enforceEnrichment waits for the iam User index. When it cannot sync and
+// unenriched re-indexing is not allowed, it marks the ReindexJob Failed with
+// a message explaining why and returns an error.
+func enforceEnrichment(ctx context.Context, cl client.Client, job *v1alpha1.ReindexJob, users indexWaiter, timeout time.Duration, allowUnenriched bool) error {
+	err := waitForEnrichment(ctx, users, timeout, allowUnenriched)
+	if err == nil {
+		return nil
+	}
+	msg := unenrichedFailureMessage(err)
+	if uerr := updateJobPhase(ctx, cl, job, v1alpha1.ReindexJobFailed, msg); uerr != nil {
+		klog.ErrorS(uerr, "failed to update status to Failed")
+	}
+	return errors.New(msg)
+}
+
+// failedIndex stands in for an index that could not be created.
+type failedIndex struct {
+	err error
+}
+
+func (f failedIndex) WaitForSync(context.Context, time.Duration) error {
+	return fmt.Errorf("%w: %v", activityprocessor.ErrIndexUnavailable, f.err)
+}
+
+// unenrichedFailureMessage is the ReindexJob status message for a job that
+// stopped because actor display names were unavailable.
+func unenrichedFailureMessage(err error) string {
+	return fmt.Sprintf("The job was stopped because %v. Grant get, list and watch on users.iam.miloapis.com "+
+		"to the reindex worker, or set "+allowUnenrichedEnv+"=true on the reindex container in the "+
+		"activity-reindex-job-template ConfigMap to let the job run without display names.", err)
 }
 
 // updateJobPhase updates the ReindexJob phase and message, setting CompletedAt for terminal phases.

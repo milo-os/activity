@@ -148,6 +148,10 @@ tests:
       name: alice@example.com
       email: alice@example.com
     exp_links:
+      # A bare {{ actor }} for a human user is a link to the actor.
+      - marker: alice@example.com
+        kind: user
+        name: alice@example.com
       - marker: prod-app
         apiGroup: resourcemanager.miloapis.com
         kind: Project
@@ -197,9 +201,8 @@ tests:
     exp_links:
       - marker: prod-app
         resource:
-          # The live event path does not split apiGroup out of apiVersion
-          # (TODO(parity-followup)), so production emits an empty apiGroup.
-          apiGroup: ""
+          # Event links split apiGroup out of apiVersion, like audit links.
+          apiGroup: resourcemanager.miloapis.com
           kind: Project
           name: prod-app
 `

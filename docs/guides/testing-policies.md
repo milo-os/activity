@@ -166,9 +166,11 @@ Assertions can also be nested under `exp_activity:` (e.g. `exp_activity.policy`)
 - **Skipped rules:** an event rule whose `match` errors, or a rule that failed to
   compile, is skipped with a `rule-skipped` warning, as production skips it. An
   audit rule runtime error or an event summary error fails the test.
-- **Event links** match what production emits today: only `apiGroup`, `kind`,
-  `name`, `namespace` and `uid` are copied from the link map, so an object with
-  only `apiVersion` produces an empty `apiGroup`.
+- **Event links** are converted like audit links: an object with only
+  `apiVersion` (e.g. `apps/v1`) gets its `apiGroup` split out of it.
+- **Actor links:** a bare `{{ actor }}` for a human user produces a link to the
+  actor (`kind: user`, `name` the username), the same as
+  `{{ link(actor, actorRef) }}`. Include it in `exp_links`.
 
 ### Running tests
 

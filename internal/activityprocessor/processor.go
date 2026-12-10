@@ -153,6 +153,15 @@ var (
 		},
 	)
 
+	activityChangesComputed = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "activity_processor",
+			Name:      "activity_changes_computed_total",
+			Help:      "Update and patch activities by where their field changes came from: cache (old and new values), unchanged (no-op write), request (new values from the patch body only), none, or skipped (abandoned: too much work, an error, or too large to publish)",
+		},
+		[]string{"before_state"},
+	)
+
 	natsPublishLatency = prometheus.NewHistogram(
 		prometheus.HistogramOpts{
 			Namespace: "activity_processor",
@@ -176,6 +185,7 @@ func registerMetrics(reg prometheus.Registerer) error {
 		eventProcessingDuration,
 		policyCount,
 		workerCount,
+		activityChangesComputed,
 		// NATS metrics
 		natsConnectionStatus,
 		natsDisconnectsTotal,
@@ -246,6 +256,16 @@ type Config struct {
 	// Health probe configuration
 	HealthProbeAddr string // Address for health probe server (e.g., ":8081")
 
+	// ChangeCacheSize is how many recently written objects are remembered so
+	// update and patch activities can show old values. 0 disables the cache;
+	// activities then show only what a patch set.
+	ChangeCacheSize int
+	// ChangeCacheMaxBytes is the approximate memory budget of that cache
+	// (0 = processor.DefaultObjectCacheMaxBytes).
+	ChangeCacheMaxBytes int64
+	// ChangeCacheMaxObjectBytes is the largest audit response body the cache
+	// keeps an object version from (0 = processor.DefaultObjectCacheMaxObjectBytes).
+	ChangeCacheMaxObjectBytes int
 }
 
 // DefaultConfig returns configuration with default values.
@@ -273,6 +293,9 @@ func DefaultConfig() Config {
 		AckWait:                   30 * time.Second,
 		MaxDeliver:                5,
 		HealthProbeAddr:           ":8081",
+		ChangeCacheSize:           processor.DefaultObjectCacheSize,
+		ChangeCacheMaxBytes:       processor.DefaultObjectCacheMaxBytes,
+		ChangeCacheMaxObjectBytes: processor.DefaultObjectCacheMaxObjectBytes,
 	}
 }
 
@@ -319,6 +342,10 @@ type Processor struct {
 	// and avatars. nil disables enrichment.
 	userResolver processor.UserResolver
 
+	// objectCache remembers recent object versions so update and patch
+	// activities can record old values. nil disables it.
+	objectCache *processor.ObjectCache
+
 	wg     sync.WaitGroup
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -333,10 +360,17 @@ type Processor struct {
 func New(config Config, restConfig *rest.Config) (*Processor, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 
+	objectCache := processor.NewObjectCacheWithOptions(processor.ObjectCacheOptions{
+		MaxEntries:     config.ChangeCacheSize,
+		MaxBytes:       config.ChangeCacheMaxBytes,
+		MaxObjectBytes: config.ChangeCacheMaxObjectBytes,
+	})
+
 	p := &Processor{
 		config:      config,
 		restConfig:  restConfig,
 		policyCache: NewPolicyCache(),
+		objectCache: objectCache,
 		ctx:         ctx,
 		cancel:      cancel,
 	}
@@ -351,6 +385,11 @@ func (p *Processor) Start(ctx context.Context) error {
 	}
 	if err := metrics.Registry.Register(p.policyCache); err != nil {
 		return fmt.Errorf("failed to register policy ownership metrics: %w", err)
+	}
+	if p.objectCache != nil {
+		if err := metrics.Registry.Register(p.objectCache); err != nil {
+			return fmt.Errorf("failed to register change cache metrics: %w", err)
+		}
 	}
 
 	// Start health probe server early so Kubernetes can check liveness
@@ -1065,6 +1104,12 @@ func (p *Processor) processMessage(msg *nats.Msg) error {
 		return nil
 	}
 
+	// Remember the version this write produced, whether or not it yields an
+	// activity, so the next update or patch of the object can show old
+	// values. Deferred so changes below compare with the previous version.
+	bodies := processor.NewAuditBodies(&audit)
+	defer p.objectCache.ObserveBodies(bodies)
+
 	// Convert audit event to map for CEL evaluation
 	auditMap, err := auditToMap(&audit)
 	if err != nil {
@@ -1175,6 +1220,8 @@ func (p *Processor) processMessage(msg *nats.Msg) error {
 			continue
 		}
 
+		p.attachChanges(bodies, activity)
+
 		if err := p.publishActivity(activity, policy); err != nil {
 			eventsErrored.WithLabelValues("audit_log", "publish").Inc()
 			eventProcessingDuration.WithLabelValues("audit_log", policy.Name).Observe(time.Since(policyStart).Seconds())
@@ -1193,6 +1240,44 @@ func (p *Processor) processMessage(msg *nats.Msg) error {
 	}
 
 	return nil
+}
+
+// attachChanges records the field changes an update or patch made on its
+// activity, best effort.
+// A failure here never fails the activity: it is published without changes.
+func (p *Processor) attachChanges(bodies *processor.AuditBodies, activity *v1alpha1.Activity) {
+	defer func() {
+		if r := recover(); r != nil {
+			klog.ErrorS(fmt.Errorf("%v", r), "Computing field changes failed; publishing the activity without them",
+				"activity", activity.Name)
+			activity.Spec.Changes = nil
+			activityChangesComputed.WithLabelValues(string(processor.ChangeSourceSkipped)).Inc()
+		}
+	}()
+	changes, source := processor.ComputeChanges(bodies, p.objectCache)
+	if source == processor.ChangeSourceIneligible {
+		return
+	}
+	activityChangesComputed.WithLabelValues(string(source)).Inc()
+	activity.Spec.Changes = changes
+}
+
+// defaultMaxPayload is NATS's default maximum message size, assumed when the
+// connection's limit is unknown.
+const defaultMaxPayload = 1 << 20
+
+// maxPayload is the largest message the output connection accepts.
+func (p *Processor) maxPayload() int64 {
+	conn := p.outputNC
+	if conn == nil {
+		conn = p.nc
+	}
+	if conn != nil {
+		if max := conn.MaxPayload(); max > 0 {
+			return max
+		}
+	}
+	return defaultMaxPayload
 }
 
 // evaluateCompiledAuditRules evaluates audit rules using pre-compiled CEL programs.
@@ -1262,6 +1347,17 @@ func (p *Processor) publishActivity(activity *v1alpha1.Activity, policy *Compile
 	data, err := json.Marshal(activity)
 	if err != nil {
 		return fmt.Errorf("failed to marshal activity: %w", err)
+	}
+	// Field changes are best effort: never let them make an activity too
+	// large to publish.
+	if int64(len(data)) > p.maxPayload() && len(activity.Spec.Changes) > 0 {
+		klog.InfoS("Activity too large to publish with its field changes; dropping them",
+			"activity", activity.Name, "bytes", len(data))
+		activity.Spec.Changes = nil
+		activityChangesComputed.WithLabelValues(string(processor.ChangeSourceSkipped)).Inc()
+		if data, err = json.Marshal(activity); err != nil {
+			return fmt.Errorf("failed to marshal activity: %w", err)
+		}
 	}
 
 	subject := p.buildActivitySubject(activity)

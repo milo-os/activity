@@ -15,6 +15,7 @@ import (
 
 	"go.miloapis.com/activity/internal/activityprocessor"
 	"go.miloapis.com/activity/internal/natsconn"
+	"go.miloapis.com/activity/internal/processor"
 )
 
 // ProcessorOptions contains configuration for the activity processor.
@@ -64,6 +65,11 @@ type ProcessorOptions struct {
 	// Health probe configuration
 	HealthProbeAddr string
 
+	// Field change tracking
+	ChangeCacheSize           int
+	ChangeCacheMaxBytes       int64
+	ChangeCacheMaxObjectBytes int
+
 	Logs *logsapi.LoggingConfiguration
 }
 
@@ -94,6 +100,9 @@ func NewProcessorOptions() *ProcessorOptions {
 		BatchSize:                 100,
 		AckWait:                   30 * time.Second,
 		HealthProbeAddr:           ":8081",
+		ChangeCacheSize:           processor.DefaultObjectCacheSize,
+		ChangeCacheMaxBytes:       processor.DefaultObjectCacheMaxBytes,
+		ChangeCacheMaxObjectBytes: processor.DefaultObjectCacheMaxObjectBytes,
 	}
 }
 
@@ -183,6 +192,15 @@ func (o *ProcessorOptions) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.HealthProbeAddr, "health-probe-addr", o.HealthProbeAddr,
 		"Address for health probe server (e.g., :8081). Set to empty to disable.")
 
+	// Field change flags
+	fs.IntVar(&o.ChangeCacheSize, "change-cache-size", o.ChangeCacheSize,
+		"Number of recently written objects to remember so update and patch activities can show old field values. "+
+			"0 disables the cache; activities then show only the values a patch set.")
+	fs.Int64Var(&o.ChangeCacheMaxBytes, "change-cache-max-bytes", o.ChangeCacheMaxBytes,
+		"Approximate memory budget in bytes for the change cache; least recently used objects are evicted to stay under it. 0 uses the default.")
+	fs.IntVar(&o.ChangeCacheMaxObjectBytes, "change-cache-max-object-bytes", o.ChangeCacheMaxObjectBytes,
+		"Largest object the change cache keeps, in bytes: objects whose audit response body is larger are not cached. 0 uses the default.")
+
 	logsapi.AddFlags(o.Logs, fs)
 }
 
@@ -260,6 +278,9 @@ func RunProcessor(options *ProcessorOptions) error {
 		AckWait:                   options.AckWait,
 		MaxDeliver:                5,
 		HealthProbeAddr:           options.HealthProbeAddr,
+		ChangeCacheSize:           options.ChangeCacheSize,
+		ChangeCacheMaxBytes:       options.ChangeCacheMaxBytes,
+		ChangeCacheMaxObjectBytes: options.ChangeCacheMaxObjectBytes,
 	}
 
 	proc, err := activityprocessor.New(processorConfig, restConfig)

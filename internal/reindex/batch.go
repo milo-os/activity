@@ -163,6 +163,12 @@ func (r *Reindexer) evaluateAuditBatch(ctx context.Context, batch []*auditv1.Eve
 					activity.Labels = make(map[string]string)
 				}
 				activity.Labels["activity.miloapis.com/policy-name"] = policy.Name
+				// Re-indexing has no record of earlier object versions, so
+				// changes come from the patch body alone (new values only).
+				// It does not read the activity being replaced either, so
+				// old values the live processor recorded are lost when an
+				// activity is re-indexed.
+				activity.Spec.Changes, _ = processor.ComputeAuditChanges(audit, nil)
 				activities = append(activities, activity)
 				break // First matching policy wins
 			}

@@ -690,7 +690,7 @@ func schema_pkg_apis_activity_v1alpha1_ActivityInterface(ref common.ReferenceCal
 				Properties: map[string]spec.Schema{
 					"type": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Type is the kind of interface the change came through. Values:\n  - \"console\": a web browser, i.e. the Datum console\n  - \"cli\": datumctl (including its plugins) or kubectl\n  - \"mcp\": one of Datum's MCP servers (datum-mcp, datum-<x>-mcp, compute-mcp)\n  - \"terraform\": Terraform or a Terraform provider\n  - \"controller\": a platform controller or Kubernetes component\n  - \"api\": any other client, including Milo ServiceAccounts\n  - \"unknown\": the client sent no user agent",
+							Description: "Type is the kind of interface the change came through. Values:\n  - \"console\": a person in a web browser, through the Datum cloud portal or staff portal or directly\n  - \"cli\": datumctl (including its plugins) or kubectl\n  - \"mcp\": one of Datum's MCP servers (datum-mcp, datum-<x>-mcp, compute-mcp)\n  - \"terraform\": Terraform or a Terraform provider\n  - \"controller\": a platform controller or Kubernetes component\n  - \"api\": any other client, including Milo ServiceAccounts and a portal's own background calls\n  - \"unknown\": the client sent no user agent",
 							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
@@ -698,7 +698,7 @@ func schema_pkg_apis_activity_v1alpha1_ActivityInterface(ref common.ReferenceCal
 					},
 					"client": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Client is a short name for the client, when known: for example \"datumctl\", \"kubectl\", \"datum-mcp\", \"terraform\", \"service-account\", or a controller's service such as \"compute\". Lowercase, limited to [a-z0-9._/-] and at most 64 characters.",
+							Description: "Client is a short name for the client, when known: for example \"datumctl\", \"kubectl\", \"datum-mcp\", \"datum-cloud-portal\", \"terraform\", \"service-account\", or a controller's service such as \"compute\". Empty for a browser that names no portal. Lowercase, limited to [a-z0-9._/-] and at most 64 characters.",
 							Type:        []string{"string"},
 							Format:      "",
 						},

@@ -163,20 +163,21 @@ type ActivitySpec struct {
 type ActivityInterface struct {
 	// Type is the kind of interface the change came through.
 	// Values:
-	//   - "console": a web browser, i.e. the Datum console
+	//   - "console": a person in a web browser, through the Datum cloud portal or staff portal or directly
 	//   - "cli": datumctl (including its plugins) or kubectl
 	//   - "mcp": one of Datum's MCP servers (datum-mcp, datum-<x>-mcp, compute-mcp)
 	//   - "terraform": Terraform or a Terraform provider
 	//   - "controller": a platform controller or Kubernetes component
-	//   - "api": any other client, including Milo ServiceAccounts
+	//   - "api": any other client, including Milo ServiceAccounts and a portal's own background calls
 	//   - "unknown": the client sent no user agent
 	//
 	// +required
 	Type string `json:"type"`
 
 	// Client is a short name for the client, when known: for example
-	// "datumctl", "kubectl", "datum-mcp", "terraform", "service-account",
-	// or a controller's service such as "compute". Lowercase, limited to
+	// "datumctl", "kubectl", "datum-mcp", "datum-cloud-portal", "terraform",
+	// "service-account", or a controller's service such as "compute". Empty
+	// for a browser that names no portal. Lowercase, limited to
 	// [a-z0-9._/-] and at most 64 characters.
 	//
 	// +optional

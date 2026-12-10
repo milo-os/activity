@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/klog/v2"
 
+	"go.miloapis.com/activity/internal/version"
 	"go.miloapis.com/activity/pkg/apis/activity/v1alpha1"
 	activityclient "go.miloapis.com/activity/pkg/client/clientset/versioned/typed/activity/v1alpha1"
 )
@@ -53,6 +55,28 @@ type Config struct {
 	Namespace string
 }
 
+// UserAgent is the User-Agent the MCP server sends on every Activity API
+// request: "datum-activity-mcp/<version> (<os>/<arch>)". Without it client-go
+// sends a default naming the binary ("activity/v0.0.0 ..."), which Activity's
+// own interface classifier labels "api" rather than "mcp" (see
+// internal/types.ClassifyInterface).
+func UserAgent() string {
+	return userAgent(version.Version)
+}
+
+func userAgent(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("._+-", r) {
+			return r
+		}
+		return -1
+	}, v)
+	if v == "" {
+		v = "dev"
+	}
+	return fmt.Sprintf("datum-activity-mcp/%s (%s/%s)", v, runtime.GOOS, runtime.GOARCH)
+}
+
 // NewToolProvider creates a new ToolProvider with the given configuration.
 func NewToolProvider(cfg Config) (*ToolProvider, error) {
 	var restConfig *rest.Config
@@ -84,6 +108,7 @@ func NewToolProvider(cfg Config) (*ToolProvider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create kubernetes config: %w", err)
 	}
+	restConfig.UserAgent = UserAgent()
 
 	client, err := activityclient.NewForConfig(restConfig)
 	if err != nil {
@@ -97,6 +122,7 @@ func NewToolProvider(cfg Config) (*ToolProvider, error) {
 // This is useful for embedding the tools into an existing application.
 //
 // The namespace argument is retained for compatibility and has no effect.
+// The caller is responsible for the client's User-Agent; see UserAgent.
 func NewToolProviderWithClient(client activityclient.ActivityV1alpha1Interface, _ string) *ToolProvider {
 	return NewToolProviderWithResolver(func(context.Context) (activityclient.ActivityV1alpha1Interface, error) {
 		return client, nil
@@ -105,7 +131,8 @@ func NewToolProviderWithClient(client activityclient.ActivityV1alpha1Interface, 
 
 // NewToolProviderWithResolver creates a ToolProvider that resolves its client
 // on every tool call. Use it when the client depends on the request, such as
-// a server that reads as the identity of each caller.
+// a server that reads as the identity of each caller. The caller is
+// responsible for each client's User-Agent; see UserAgent.
 func NewToolProviderWithResolver(resolve ClientResolver) *ToolProvider {
 	return &ToolProvider{resolve: resolve}
 }

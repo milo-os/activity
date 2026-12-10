@@ -168,8 +168,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `type` _string_ | Type is the kind of interface the change came through.<br />Values:<br />  - "console": a web browser, i.e. the Datum console<br />  - "cli": datumctl (including its plugins) or kubectl<br />  - "mcp": one of Datum's MCP servers (datum-mcp, datum-<x>-mcp, compute-mcp)<br />  - "terraform": Terraform or a Terraform provider<br />  - "controller": a platform controller or Kubernetes component<br />  - "api": any other client, including Milo ServiceAccounts<br />  - "unknown": the client sent no user agent |  |  |
-| `client` _string_ | Client is a short name for the client, when known: for example<br />"datumctl", "kubectl", "datum-mcp", "terraform", "service-account",<br />or a controller's service such as "compute". Lowercase, limited to<br />[a-z0-9._/-] and at most 64 characters. |  |  |
+| `type` _string_ | Type is the kind of interface the change came through.<br />Values:<br />  - "console": a person in a web browser, through the Datum cloud portal or staff portal or directly<br />  - "cli": datumctl (including its plugins) or kubectl<br />  - "mcp": one of Datum's MCP servers (datum-mcp, datum-<x>-mcp, compute-mcp)<br />  - "terraform": Terraform or a Terraform provider<br />  - "controller": a platform controller or Kubernetes component<br />  - "api": any other client, including Milo ServiceAccounts and a portal's own background calls<br />  - "unknown": the client sent no user agent |  |  |
+| `client` _string_ | Client is a short name for the client, when known: for example<br />"datumctl", "kubectl", "datum-mcp", "datum-cloud-portal", "terraform",<br />"service-account", or a controller's service such as "compute". Empty<br />for a browser that names no portal. Lowercase, limited to<br />[a-z0-9._/-] and at most 64 characters. |  |  |
 
 
 #### ActivityLink

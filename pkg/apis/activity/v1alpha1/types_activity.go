@@ -104,11 +104,40 @@ type ActivitySpec struct {
 	// +required
 	Tenant ActivityTenant `json:"tenant"`
 
-	// Changes contains field-level changes for update/patch operations.
-	// Shows old and new values for modified fields.
+	// Changes lists the fields a successful update or patch changed, best
+	// effort. It is set only on activities from audit logs; it is empty for
+	// other verbs, for subresource writes and when nothing is known about
+	// what changed.
 	//
-	// NOTE: This field may be empty in the initial implementation.
-	// Populating old values requires resource history lookups.
+	// Only an object's content is compared: spec and the other top-level
+	// fields except metadata and status, plus metadata.labels and
+	// metadata.annotations (without bookkeeping keys such as
+	// kubectl.kubernetes.io/last-applied-configuration).
+	//
+	// Old values come from the version the write replaced, when the
+	// processor can prove which version that was: the request named it as a
+	// resourceVersion precondition (as updates normally do) and the
+	// processor had seen it, served as the same API version. A write that
+	// provably changed nothing has no changes. Otherwise a patch is
+	// described by the fields it set, with new values only and only where
+	// the object ended up with them; these may include fields that did not
+	// change (a server-side apply restates every field it manages). A full
+	// update without a known previous version records no changes.
+	//
+	// Values are shown only when they are simple, safe-looking scalars:
+	// numbers, booleans, and short single-line strings shaped like a name or
+	// enum, DNS name, IP address or CIDR, duration or quantity, container
+	// image, or a path or URL without credentials or query string. Every
+	// other value reads "[hidden]" (empty when that side had none, so
+	// additions and removals stay visible). Values are always hidden in
+	// Secrets, in data, binaryData and stringData, in annotations, in env
+	// values, command and args, and under keys that name credentials
+	// (password, token, apiKey, …). Objects and arrays added or removed whole
+	// show only their keys or item names, such as "{image, name}" or
+	// "[web, sidecar]". At most 50 changes are kept; past that, the last
+	// entry has Field "…" and New says how many more changes there were. The
+	// same happens when the changes would exceed 32 KiB, and changes are left
+	// out entirely when computing them takes too much work.
 	//
 	// +optional
 	// +listType=atomic
@@ -317,16 +346,25 @@ type ActivityTenant struct {
 // ActivityChange represents a field-level change in an update/patch operation.
 type ActivityChange struct {
 	// Field is the path to the changed field (e.g., "spec.virtualhost.fqdn").
+	// Object keys are joined with dots, array items are [n] by index or
+	// [name] when every item of the array has a unique name field (e.g.,
+	// "spec.containers[web].env[GREETING].value"), and keys that are not
+	// plain identifiers are quoted in brackets (e.g.,
+	// metadata.annotations["example.com/display-name"]). Keys and names
+	// that are not short, plain identifiers read [redacted], and long paths
+	// are truncated with "…".
 	//
 	// +required
 	Field string `json:"field"`
 
-	// Old is the previous value. May be empty for new fields.
+	// Old is the previous value, or "[hidden]" when it is not shown. Empty
+	// for new fields and when the previous value is unknown.
 	//
 	// +optional
 	Old string `json:"old,omitempty"`
 
-	// New is the new value. May be empty for deleted fields.
+	// New is the new value, or "[hidden]" when it is not shown. Empty for
+	// deleted fields.
 	//
 	// +optional
 	New string `json:"new,omitempty"`

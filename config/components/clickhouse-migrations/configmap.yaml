@@ -217,7 +217,7 @@ data:
             WHERE database = '${CLICKHOUSE_DATABASE}'
         "
         if [ "${STATE_COUNT}" -gt 0 ]; then
-            log_error "${CLICKHOUSE_DATABASE} has ${STATE_COUNT} tables but no schema_migrations table; refusing to bootstrap over existing tables" >&2
+            log_error "${CLICKHOUSE_DATABASE} has ${STATE_COUNT} tables but no schema_migrations table; refusing to bootstrap over existing tables. Insert the versions already applied into schema_migrations, or drop the database for a fresh install, then rerun" >&2
             exit 1
         fi
 

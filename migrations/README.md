@@ -32,6 +32,9 @@ Migrations run automatically on deployment via a Kubernetes Job that:
 - Checks the `audit.schema_migrations` table on every replica for applied
   migrations, and counts a migration as applied if any replica recorded it
 - Runs only new migrations in order
+- Expects `EXPECTED_REPLICAS` (default 3) replicas in the `activity` cluster;
+  set it to the cluster's replica count, or the Job stops without applying
+  anything
 - Stops without applying anything if any replica does not answer that read, or
   has no `schema_migrations` table while the others do, and retries on the
   Job's next attempt

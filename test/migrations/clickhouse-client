@@ -2,14 +2,11 @@
 # Stand-in for clickhouse-client used by hack/test-migrate.sh.
 #
 # State lives in STUB_STATE:
-#   tables     one table name per line in the audit database
-#   applied    one recorded migration version per line
-#   ran        first line of each migration file executed, in order
-#   fail       optional: an extended regex; a query matching it fails
-#   fail_nth   optional: fail only the Nth matching query (default 1)
-#   replicas/  optional: one directory per other replica, each holding its
-#              own tables and applied files
-#   unanswered optional: how many replicas leave clusterAllReplicas unanswered
+#   tables   one table name per line in the audit database
+#   applied  one recorded migration version per line
+#   ran      first line of each migration file executed, in order
+#   fail     optional: an extended regex; a query matching it fails
+#   fail_nth optional: fail only the Nth matching query (default 1)
 set -euo pipefail
 
 state="${STUB_STATE:?STUB_STATE is not set}"
@@ -58,6 +55,11 @@ if [[ " $* " == *" --multiquery "* ]]; then
         done < <(replica_dirs)
     done
     exit 0
+fi
+
+if [[ "${query}" == *"clusterAllReplicas("* && "${query}" != *"SETTINGS skip_unavailable_shards = 0"* ]]; then
+    echo "stub: clusterAllReplicas query without skip_unavailable_shards = 0" >&2
+    exit 99
 fi
 
 case "${query}" in

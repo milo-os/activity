@@ -176,27 +176,58 @@ read_state_count() {
     STATE_COUNT="${result}"
 }
 
+ALL_REPLICAS_SETTINGS="SETTINGS skip_unavailable_shards = 0"
+
+require_all_replicas_answer() {
+    local expected_replicas="${EXPECTED_REPLICAS:-3}"
+
+    read_state_count "the replicas answering in the 'activity' cluster" "
+        SELECT count()
+        FROM clusterAllReplicas('activity', system.one)
+        ${ALL_REPLICAS_SETTINGS}
+    "
+    if [ "${STATE_COUNT}" -ne "${expected_replicas}" ]; then
+        log_error "Only ${STATE_COUNT} of ${expected_replicas} replicas answered the migration state read; stopping before applying any migration" >&2
+        exit 1
+    fi
+}
+
 # Check whether the schema_migrations table exists.
-# Only a database with no tables at all counts as fresh and bootstraps from the
-# first migration. Tables without schema_migrations is a state this script did
-# not create, so it stops rather than re-applying migrations on top of them.
+# Only a database with no tables on any replica counts as fresh and bootstraps
+# from the first migration. Tables without schema_migrations is a state this
+# script did not create, so it stops rather than re-applying migrations on top
+# of them.
 migrations_table_exists() {
+    local expected_replicas="${EXPECTED_REPLICAS:-3}"
+    local replicas_with_table
+
+    require_all_replicas_answer
+
     read_state_count "whether ${CLICKHOUSE_DATABASE}.schema_migrations exists" "
         SELECT count()
-        FROM system.tables
+        FROM clusterAllReplicas('activity', system.tables)
         WHERE database = '${CLICKHOUSE_DATABASE}' AND name = 'schema_migrations'
+        ${ALL_REPLICAS_SETTINGS}
     "
-    if [ "${STATE_COUNT}" -gt 0 ]; then
+    replicas_with_table="${STATE_COUNT}"
+
+    if [ "${replicas_with_table}" -ge "${expected_replicas}" ]; then
         return 0
+    fi
+
+    if [ "${replicas_with_table}" -gt 0 ]; then
+        log_error "${CLICKHOUSE_DATABASE}.schema_migrations exists on ${replicas_with_table} of ${expected_replicas} replicas; stopping before applying any migration until every replica has it" >&2
+        exit 1
     fi
 
     read_state_count "the tables in ${CLICKHOUSE_DATABASE}" "
         SELECT count()
-        FROM system.tables
+        FROM clusterAllReplicas('activity', system.tables)
         WHERE database = '${CLICKHOUSE_DATABASE}'
+        ${ALL_REPLICAS_SETTINGS}
     "
     if [ "${STATE_COUNT}" -gt 0 ]; then
-        log_error "${CLICKHOUSE_DATABASE} has ${STATE_COUNT} tables but no schema_migrations table; refusing to bootstrap over existing tables. Insert the versions already applied into schema_migrations, or drop the database for a fresh install, then rerun" >&2
+        log_error "${CLICKHOUSE_DATABASE} has ${STATE_COUNT} tables across the replicas but no schema_migrations table; refusing to bootstrap over existing tables. Insert the versions already applied into schema_migrations, or drop the database for a fresh install, then rerun" >&2
         exit 1
     fi
 
@@ -220,9 +251,10 @@ is_migration_applied() {
     fi
 
     read_state_count "whether migration ${version} is applied" "
-        SELECT count(*)
-        FROM ${CLICKHOUSE_DATABASE}.schema_migrations
+        SELECT count()
+        FROM clusterAllReplicas('activity', ${CLICKHOUSE_DATABASE}.schema_migrations)
         WHERE version = ${version}
+        ${ALL_REPLICAS_SETTINGS}
     "
 
     [ "${STATE_COUNT}" -gt 0 ]

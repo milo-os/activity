@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs migrations/migrate.sh against a stubbed clickhouse-client and checks how
 # it treats migration state: a failed state read must stop the run before any
-# migration is applied, and only a database with no tables bootstraps from 001.
+# migration is applied, only a database with no tables on any replica
+# bootstraps from 001, and a migration recorded on any replica counts as
+# applied.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,6 +31,22 @@ seed_applied() {
     printf '%s\n' schema_migrations audit_logs k8s_events >> "${state}/tables"
 }
 
+add_replica() {
+    local dir="${state}/replicas/$1" version
+    shift
+    mkdir -p "${dir}"
+    touch "${dir}/tables" "${dir}/applied"
+    if [ "${1:-}" = "--tables" ]; then
+        printf '%s\n' schema_migrations audit_logs k8s_events > "${dir}/tables"
+        shift
+    fi
+    for version in "$@"; do echo "${version}" >> "${dir}/applied"; done
+}
+
+replica_count() {
+    echo $(( 1 + $(find "${state}/replicas" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | grep -c . || true) ))
+}
+
 fail_on() {
     echo "$1" > "${state}/fail"
     echo "${2:-1}" > "${state}/fail_nth"
@@ -41,7 +59,7 @@ run_migrate() {
         STUB_STATE="${state}" \
         MIGRATIONS_DIR="${fixtures}" \
         CLICKHOUSE_DATABASE=audit \
-        EXPECTED_REPLICAS=1 \
+        EXPECTED_REPLICAS="$(replica_count)" \
         bash "${repo_root}/migrations/migrate.sh" > "${state}/out" 2> "${state}/err" || status=$?
 }
 
@@ -138,6 +156,82 @@ fail_on "INSERT INTO audit.schema_migrations"
 run_migrate
 expect_status nonzero
 expect_ran "-- 002_recreate_activities"
+
+new_case "fresh install with no tables on any replica bootstraps from 001"
+add_replica b
+add_replica c
+run_migrate
+expect_status zero
+expect_ran "-- 001_initial_schema" "-- 002_recreate_activities" "-- 003_recreate_k8s_events"
+
+new_case "replicas that agree on history apply nothing"
+seed_applied 1 2 3
+add_replica b --tables 1 2 3
+add_replica c --tables 1 2 3
+run_migrate
+expect_status zero
+expect_ran
+
+new_case "replicas that agree on history apply only pending migrations"
+seed_applied 1 2
+add_replica b --tables 1 2
+add_replica c --tables 1 2
+run_migrate
+expect_status zero
+expect_ran "-- 003_recreate_k8s_events"
+
+new_case "rebuilt replica with empty history does not re-run migrations"
+printf '%s\n' schema_migrations audit_logs k8s_events > "${state}/tables"
+add_replica b --tables 1 2 3
+add_replica c --tables 1 2 3
+run_migrate
+expect_status zero
+expect_ran
+
+new_case "rebuilt replica with partial history runs only what no replica recorded"
+seed_applied 1
+add_replica b --tables 1 2
+add_replica c --tables 1
+run_migrate
+expect_status zero
+expect_ran "-- 003_recreate_k8s_events"
+
+new_case "rebuilt replica with no tables stops before applying anything"
+add_replica b --tables 1 2 3
+add_replica c --tables 1 2 3
+run_migrate
+expect_status nonzero
+expect_ran
+expect_stderr "exists on 2 of 3 replicas"
+
+new_case "existing tables on another replica without history are refused"
+add_replica b
+printf '%s\n' audit_logs k8s_events > "${state}/replicas/b/tables"
+add_replica c
+run_migrate
+expect_status nonzero
+expect_ran
+expect_stderr "refusing to bootstrap"
+
+new_case "a replica that does not answer stops before applying anything"
+seed_applied 1 2
+add_replica b --tables 1 2
+add_replica c --tables 1 2
+fail_on "clusterAllReplicas\('activity', system.one\)"
+run_migrate
+expect_status nonzero
+expect_ran
+expect_stderr "Connection reset by peer"
+
+new_case "a replica missing from the answer stops before applying anything"
+seed_applied 1 2
+add_replica b --tables 1 2
+add_replica c --tables 1 2
+echo 1 > "${state}/unanswered"
+run_migrate
+expect_status nonzero
+expect_ran
+expect_stderr "Only 2 of 3 replicas answered"
 
 echo
 if [ "${failures}" -gt 0 ]; then

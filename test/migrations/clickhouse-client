@@ -2,11 +2,14 @@
 # Stand-in for clickhouse-client used by hack/test-migrate.sh.
 #
 # State lives in STUB_STATE:
-#   tables   one table name per line in the audit database
-#   applied  one recorded migration version per line
-#   ran      first line of each migration file executed, in order
-#   fail     optional: an extended regex; a query matching it fails
-#   fail_nth optional: fail only the Nth matching query (default 1)
+#   tables     one table name per line in the audit database
+#   applied    one recorded migration version per line
+#   ran        first line of each migration file executed, in order
+#   fail       optional: an extended regex; a query matching it fails
+#   fail_nth   optional: fail only the Nth matching query (default 1)
+#   replicas/  optional: one directory per other replica, each holding its
+#              own tables and applied files
+#   unanswered optional: how many replicas leave clusterAllReplicas unanswered
 set -euo pipefail
 
 state="${STUB_STATE:?STUB_STATE is not set}"
@@ -26,15 +29,56 @@ has_table() {
     grep -qx -- "$1" "${state}/tables"
 }
 
+replica_dirs() {
+    echo "${state}"
+    find "${state}/replicas" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort || true
+}
+
+sum_over_replicas() {
+    local total=0 dir n
+    while IFS= read -r dir; do
+        touch "${dir}/tables" "${dir}/applied"
+        n="$("$@" "${dir}")"
+        total=$((total + n))
+    done < <(replica_dirs)
+    echo "${total}"
+}
+
+count_table() { grep -cx -- "${name}" "$1/tables" || true; }
+count_tables() { grep -c . "$1/tables" || true; }
+count_version() { grep -cx -- "${version}" "$1/applied" || true; }
+lacks_history() { grep -qx schema_migrations "$1/tables" && echo 0 || echo 1; }
+
 if [[ " $* " == *" --multiquery "* ]]; then
     printf '%s\n' "${query}" | head -1 >> "${state}/ran"
     for table in $(printf '%s' "${query}" | sed -nE 's/.*CREATE TABLE IF NOT EXISTS audit\.([a-z_0-9]+).*/\1/p'); do
-        has_table "${table}" || echo "${table}" >> "${state}/tables"
+        while IFS= read -r dir; do
+            touch "${dir}/tables"
+            grep -qx -- "${table}" "${dir}/tables" || echo "${table}" >> "${dir}/tables"
+        done < <(replica_dirs)
     done
     exit 0
 fi
 
 case "${query}" in
+    *"clusterAllReplicas('activity', system.one)"*)
+        echo $(( $(replica_dirs | grep -c .) - $(cat "${state}/unanswered" 2>/dev/null || echo 0) ))
+        ;;
+    *"clusterAllReplicas('activity', audit.schema_migrations)"*"WHERE version = "*)
+        if [ "$(sum_over_replicas lacks_history)" -gt 0 ]; then
+            echo "Code: 60. Table audit.schema_migrations does not exist on a replica (stub)" >&2
+            exit 60
+        fi
+        version="$(printf '%s' "${query}" | tr '\n' ' ' | sed -nE 's/.*WHERE version = ([0-9]+).*/\1/p')"
+        sum_over_replicas count_version
+        ;;
+    *"clusterAllReplicas('activity', system.tables)"*"AND name = '"*)
+        name="$(printf '%s' "${query}" | tr '\n' ' ' | sed -nE "s/.*AND name = '([^']+)'.*/\1/p")"
+        sum_over_replicas count_table
+        ;;
+    *"clusterAllReplicas('activity', system.tables)"*)
+        sum_over_replicas count_tables
+        ;;
     *"INSERT INTO audit.schema_migrations"*)
         has_table schema_migrations || { echo "Code: 60. Table audit.schema_migrations does not exist (stub)" >&2; exit 60; }
         echo "$(printf '%s' "${query}" | tr '\n' ' ' | sed -nE 's/.*VALUES \(([0-9]+),.*/\1/p')" >> "${state}/applied"
@@ -54,7 +98,10 @@ case "${query}" in
     *"FROM system.tables"*)
         grep -c . "${state}/tables" || true
         ;;
-    *"FROM system.clusters"*|*"FROM system.zookeeper"*|"SELECT 1")
+    *"FROM system.clusters"*)
+        replica_dirs | grep -c .
+        ;;
+    *"FROM system.zookeeper"*|"SELECT 1")
         echo 1
         ;;
     *)

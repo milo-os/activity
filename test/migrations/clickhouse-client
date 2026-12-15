@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Stand-in for clickhouse-client used by hack/test-migrate.sh.
+#
+# State lives in STUB_STATE:
+#   tables   one table name per line in the audit database
+#   applied  one recorded migration version per line
+#   ran      first line of each migration file executed, in order
+#   fail     optional: an extended regex; a query matching it fails
+#   fail_nth optional: fail only the Nth matching query (default 1)
+set -euo pipefail
+
+state="${STUB_STATE:?STUB_STATE is not set}"
+query="$(cat)"
+touch "${state}/tables" "${state}/applied" "${state}/ran"
+
+if [ -s "${state}/fail" ] && grep -Eq -- "$(cat "${state}/fail")" <<< "${query}"; then
+    seen=$(( $(cat "${state}/fail_seen" 2>/dev/null || echo 0) + 1 ))
+    echo "${seen}" > "${state}/fail_seen"
+    if [ "${seen}" -eq "$(cat "${state}/fail_nth" 2>/dev/null || echo 1)" ]; then
+        echo "Code: 210. DB::NetException: Connection reset by peer (stub)" >&2
+        exit 210
+    fi
+fi
+
+has_table() {
+    grep -qx -- "$1" "${state}/tables"
+}
+
+if [[ " $* " == *" --multiquery "* ]]; then
+    printf '%s\n' "${query}" | head -1 >> "${state}/ran"
+    for table in $(printf '%s' "${query}" | sed -nE 's/.*CREATE TABLE IF NOT EXISTS audit\.([a-z_0-9]+).*/\1/p'); do
+        has_table "${table}" || echo "${table}" >> "${state}/tables"
+    done
+    exit 0
+fi
+
+case "${query}" in
+    *"INSERT INTO audit.schema_migrations"*)
+        has_table schema_migrations || { echo "Code: 60. Table audit.schema_migrations does not exist (stub)" >&2; exit 60; }
+        echo "$(printf '%s' "${query}" | tr '\n' ' ' | sed -nE 's/.*VALUES \(([0-9]+),.*/\1/p')" >> "${state}/applied"
+        ;;
+    *"FROM audit.schema_migrations"*"WHERE version = "*)
+        has_table schema_migrations || { echo "Code: 60. Table audit.schema_migrations does not exist (stub)" >&2; exit 60; }
+        version="$(printf '%s' "${query}" | tr '\n' ' ' | sed -nE 's/.*WHERE version = ([0-9]+).*/\1/p')"
+        grep -cx -- "${version}" "${state}/applied" || true
+        ;;
+    *"FROM audit.schema_migrations"*)
+        cat "${state}/applied"
+        ;;
+    *"FROM system.tables"*"AND name = '"*)
+        name="$(printf '%s' "${query}" | tr '\n' ' ' | sed -nE "s/.*AND name = '([^']+)'.*/\1/p")"
+        grep -cx -- "${name}" "${state}/tables" || true
+        ;;
+    *"FROM system.tables"*)
+        grep -c . "${state}/tables" || true
+        ;;
+    *"FROM system.clusters"*|*"FROM system.zookeeper"*|"SELECT 1")
+        echo 1
+        ;;
+    *)
+        ;;
+esac

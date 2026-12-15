@@ -31,6 +31,13 @@ Examples:
 Migrations run automatically on deployment via a Kubernetes Job that:
 - Checks the `audit.schema_migrations` table for applied migrations
 - Runs only new migrations in order
+- Stops without applying anything if it cannot read that table, and retries on
+  the Job's next attempt
+- Bootstraps from 001 only when the database has no tables
+  (if it has tables but no `schema_migrations`, the Job stops until the
+  versions already applied are inserted into that table)
+- A migration that runs but cannot be recorded fails the run, and the next
+  attempt runs it again
 - Self-deletes after 5 minutes (recreated by GitOps)
 
 Always use `IF NOT EXISTS` / `IF EXISTS` to make migrations idempotent.

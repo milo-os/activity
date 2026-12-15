@@ -44,6 +44,11 @@ tasks:
         echo "✅ Migrations completed successfully!"
     silent: true
 
+  test:
+    desc: Test how migrate.sh handles migration state, against a stubbed clickhouse-client
+    cmds:
+      - bash "{{.ROOT_DIR}}/hack/test-migrate.sh"
+
   verify:
     desc: Verify ClickHouse schema and show migration status
     cmds:

@@ -21,6 +21,8 @@ jobs:
         run: go mod download
       - name: Execute golang tests
         run: go test -timeout 5m ./...
+      - name: Test the ClickHouse migration runner
+        run: bash hack/test-migrate.sh
       - name: Validate and test example ActivityPolicies
         run: go run ./cmd/activitytool test --fail-on-untested --fail-on-untested-rules --policies examples/basic-kubernetes test/policies
   activitytool-image:

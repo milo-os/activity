@@ -169,18 +169,59 @@ data:
         # 2. All schema changes should go through the migration system for consistency
         # 3. The first migration will create both the database and this tracking table
 
-        # Check if the table exists (will be created by first migration if not)
-        local table_exists=$(clickhouse_cmd "
+        if migrations_table_exists; then
+            log_success "Schema migrations table exists and is ready"
+        else
+            log_info "Schema migrations table does not exist yet - will be created by first migration"
+        fi
+    }
+
+    # Run a query that reads migration state and store its count in STATE_COUNT.
+    # A failed or malformed read stops the run. Treating it as "not applied" would
+    # re-run migrations that drop and recreate live tables.
+    read_state_count() {
+        local description="$1"
+        local query="$2"
+        local result
+
+        if ! result=$(clickhouse_cmd "${query}"); then
+            log_error "Could not read ${description}; stopping before applying any migration" >&2
+            exit 1
+        fi
+
+        if [[ ! "${result}" =~ ^[0-9]+$ ]]; then
+            log_error "Unexpected answer reading ${description}: '${result}'; stopping before applying any migration" >&2
+            exit 1
+        fi
+
+        STATE_COUNT="${result}"
+    }
+
+    # Check whether the schema_migrations table exists.
+    # Only a database with no tables at all counts as fresh and bootstraps from the
+    # first migration. Tables without schema_migrations is a state this script did
+    # not create, so it stops rather than re-applying migrations on top of them.
+    migrations_table_exists() {
+        read_state_count "whether ${CLICKHOUSE_DATABASE}.schema_migrations exists" "
             SELECT count()
             FROM system.tables
             WHERE database = '${CLICKHOUSE_DATABASE}' AND name = 'schema_migrations'
-        " 2>/dev/null || echo "0")
-
-        if [ "${table_exists}" -eq 0 ]; then
-            log_info "Schema migrations table does not exist yet - will be created by first migration"
-        else
-            log_success "Schema migrations table exists and is ready"
+        "
+        if [ "${STATE_COUNT}" -gt 0 ]; then
+            return 0
         fi
+
+        read_state_count "the tables in ${CLICKHOUSE_DATABASE}" "
+            SELECT count()
+            FROM system.tables
+            WHERE database = '${CLICKHOUSE_DATABASE}'
+        "
+        if [ "${STATE_COUNT}" -gt 0 ]; then
+            log_error "${CLICKHOUSE_DATABASE} has ${STATE_COUNT} tables but no schema_migrations table; refusing to bootstrap over existing tables" >&2
+            exit 1
+        fi
+
+        return 1
     }
 
     # Calculate checksum of a file
@@ -195,13 +236,17 @@ data:
 
         # If the schema_migrations table doesn't exist yet, no migrations have been applied
         # This handles the case for the very first migration which creates the table
-        local result=$(clickhouse_cmd "
+        if ! migrations_table_exists; then
+            return 1
+        fi
+
+        read_state_count "whether migration ${version} is applied" "
             SELECT count(*)
             FROM ${CLICKHOUSE_DATABASE}.schema_migrations
             WHERE version = ${version}
-        " 2>/dev/null || echo "0")
+        "
 
-        [ "${result}" -gt 0 ]
+        [ "${STATE_COUNT}" -gt 0 ]
     }
 
     # Record a migration as applied
@@ -253,7 +298,10 @@ data:
 
         if cat "${migration_file}" | ${cmd}; then
             # Record the migration as applied
-            record_migration "${version_num}" "${name}" "${checksum}"
+            if ! record_migration "${version_num}" "${name}" "${checksum}"; then
+                log_error "Migration ${version}_${name} ran but could not be recorded as applied" >&2
+                return 1
+            fi
             log_success "Migration ${version}_${name} applied successfully"
             return 0
         else

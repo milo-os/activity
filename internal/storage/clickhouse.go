@@ -391,6 +391,7 @@ func (s *ClickHouseStorage) QueryAuditLogs(ctx context.Context, spec v1alpha1.Au
 			continue
 		}
 
+		omitCredentialBodies(&event)
 		events = append(events, event)
 	}
 

@@ -1,5 +1,5 @@
 # Build stage
-FROM node:26.13.1-alpine3.24 AS builder
+FROM node:26.15.0-alpine3.24 AS builder
 
 WORKDIR /app
 
@@ -39,7 +39,7 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts && \
     cp -r example/build /deploy/build
 
 # Runtime stage - Node.js for React Router server
-FROM node:26.13.1-alpine3.24 AS runtime
+FROM node:26.15.0-alpine3.24 AS runtime
 
 RUN apk add --no-cache --upgrade 'ca-certificates>=20261020-r0'
 RUN ! grep -q MIICTjCCAdOgAwIBAgIKPPYHqWhwDtqLhDAKBggqhkjOPQQDAzBrMQswCQYDVQQG /etc/ssl/certs/ca-certificates.crt

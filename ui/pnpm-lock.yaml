@@ -306,10 +306,10 @@ importers:
         version: 1.2.16(@types/react-dom@18.3.7(@types/react@18.3.33))(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@react-router/node':
         specifier: ^7.18.6
-        version: 7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
+        version: 7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
       '@react-router/serve':
         specifier: ^7.18.6
-        version: 7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)
+        version: 7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)
       '@tanstack/react-virtual':
         specifier: ^3.14.13
         version: 3.14.34(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -358,10 +358,10 @@ importers:
     devDependencies:
       '@react-router/dev':
         specifier: ^7.18.6
-        version: 7.18.7(@react-router/serve@7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1)
+        version: 7.18.8(@react-router/serve@7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1)
       '@react-router/fs-routes':
         specifier: ^7.18.6
-        version: 7.18.7(@react-router/dev@7.18.7(@react-router/serve@7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1))(typescript@5.9.3)
+        version: 7.18.8(@react-router/dev@7.18.8(@react-router/serve@7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1))(typescript@5.9.3)
       '@tailwindcss/oxide-darwin-arm64':
         specifier: ^4.2.1
         version: 4.2.4
@@ -978,9 +978,6 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@mjackson/node-fetch-server@0.2.0':
-    resolution: {integrity: sha512-EMlH1e30yzmTpGLQjlFmaDAjyOeZhng1/XCd7DExR8PNAnG/G1tyruZxEoUe11ClnwGhGrtsdnyyUx1frSzjng==}
-
   '@monaco-editor/loader@1.7.0':
     resolution: {integrity: sha512-gIwR1HrJrrx+vfyOhYmCZ0/JcWqG5kbfG7+d3f/C1LXk2EvzAbHSg3MQ5lO2sMlo9izoAZ04shohfKLVT6crVA==}
 
@@ -1475,14 +1472,14 @@ packages:
       react: ^19.0.0
       react-dom: ^19.0.0
 
-  '@react-router/dev@7.18.7':
-    resolution: {integrity: sha512-fcftFvTiBy8xGqcJHWxZpxzymQQ0anILm7344v06X7esIqcwI6/vTZaTbvFRxvGhbhDx67JrmTeALyee1TiTLw==}
+  '@react-router/dev@7.18.8':
+    resolution: {integrity: sha512-odCgzQAE9o1aTU8eVpzVceO9l0ucBE8fhvWu0H3jaw3dPvHH7quwgo0QKofWjYOlirp7Z2U6jUwXtshFZ7Aw4w==}
     engines: {node: '>=20.0.0'}
     hasBin: true
     peerDependencies:
-      '@react-router/serve': ^7.18.7
+      '@react-router/serve': ^7.18.8
       '@vitejs/plugin-rsc': ~0.5.21
-      react-router: ^7.18.7
+      react-router: ^7.18.8
       react-server-dom-webpack: ^19.2.3
       typescript: ^5.1.0 || ^6.0.0
       vite: ^6.4.4
@@ -1499,43 +1496,43 @@ packages:
       wrangler:
         optional: true
 
-  '@react-router/express@7.18.7':
-    resolution: {integrity: sha512-QxadTUddj6FaOzATiIAlvzuxZHzdw1A1y+WjW779BFHiuBFMs/opAUUxbXr/vrL3LGiIcxel8w3s3MezAFNnZA==}
+  '@react-router/express@7.18.8':
+    resolution: {integrity: sha512-7AMDwv7UiHKzaT2XzeAH6KkmjNDhH9l2r220cF/xL56xMO+M8UhC8QkwhjA8XeIzUGo+d+RAOSwLPwVmZDKWSw==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       express: ^4.17.1 || ^5
-      react-router: 7.18.7
+      react-router: 7.18.8
       typescript: ^5.1.0 || ^6.0.0
     peerDependenciesMeta:
       typescript:
         optional: true
 
-  '@react-router/fs-routes@7.18.7':
-    resolution: {integrity: sha512-68IYXGW8JO4fyzCGSQ4bA6gloP4DHZ392U/Ccec7bNjOThPfFv7kd+1PYSoMA1SRuh5zgw+348qbgPxrBQlCfA==}
+  '@react-router/fs-routes@7.18.8':
+    resolution: {integrity: sha512-UsdiWjhxlGqp1BVIktEuM4l0Lc9fYdW/kBYKEwfA38tG0vPNt11T6NiUuAexW9TCn/Etmi3oQOnEYu7jHAqP3A==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
-      '@react-router/dev': ^7.18.7
+      '@react-router/dev': ^7.18.8
       typescript: ^5.1.0 || ^6.0.0
     peerDependenciesMeta:
       typescript:
         optional: true
 
-  '@react-router/node@7.18.7':
-    resolution: {integrity: sha512-snnbn4UzF/NLMmSZoouAsOkUJObOfxq+32Roy+gzKodrfGL9nkAeG9E/RERVuOJXgC94TwtZzT2MwKka9xNODw==}
+  '@react-router/node@7.18.8':
+    resolution: {integrity: sha512-Rg75E7MoPU2pK+WQ1v/QBC/TQ+6heO9Qb/XGhSLJyu7XhibMaHNct7ee+TMNKkEJr8KSStEb65ngSTEfBMW5gg==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
-      react-router: 7.18.7
+      react-router: 7.18.8
       typescript: ^5.1.0 || ^6.0.0
     peerDependenciesMeta:
       typescript:
         optional: true
 
-  '@react-router/serve@7.18.7':
-    resolution: {integrity: sha512-PAGXdGtymSOFi1E8pig1gM+NKu6Q7/l4HH80Ln10fxQjmaN1fqtQ9OqbzOPQ15BvxORfEg50j7YFgjYhA/QDdQ==}
+  '@react-router/serve@7.18.8':
+    resolution: {integrity: sha512-WlFo87EPNe4Kq+CoAewuWvKko1zLs9s/yAvUU98i0ypXKbCLCuIIUv2uVl9C/+qeDed1RwXQNyRcnR70Kp0P3g==}
     engines: {node: '>=20.0.0'}
     hasBin: true
     peerDependencies:
-      react-router: 7.18.7
+      react-router: 7.18.8
 
   '@reduxjs/toolkit@2.14.0':
     resolution: {integrity: sha512-m/PxMwRe0xLL6XUsAgy0YjInklHcfi9uMwFhJk+QINqjxqPvyc89T5cMjszA5bDmTE0gwGc7zr9LRO4gL+mhaw==}
@@ -1550,9 +1547,6 @@ packages:
         optional: true
       react-redux:
         optional: true
-
-  '@remix-run/node-fetch-server@0.13.3':
-    resolution: {integrity: sha512-UfjOXed/DQteaM5VyTfqTeGpHwyL2J5aoRGY6cydip4tt1ehNNeSwuXCC7AEGE0RWBs/7bgKxYkL/B/+UDe4AA==}
 
   '@rollup/plugin-commonjs@29.0.3':
     resolution: {integrity: sha512-ZaOxZceP7SOUW7Lqw5IRVweSQYWaeIPnXIGLiB690EBA3FGJTO40EEr2L5yZplJWsgTCogILRSpcAe7+U0Otdg==}
@@ -4485,8 +4479,6 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@mjackson/node-fetch-server@0.2.0': {}
-
   '@monaco-editor/loader@1.7.0':
     dependencies:
       state-local: 1.0.7
@@ -5003,7 +4995,7 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
     optional: true
 
-  '@react-router/dev@7.18.7(@react-router/serve@7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1)':
+  '@react-router/dev@7.18.8(@react-router/serve@7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1)':
     dependencies:
       '@babel/core': 7.29.7(supports-color@7.2.0)
       '@babel/generator': 7.29.8
@@ -5012,8 +5004,7 @@ snapshots:
       '@babel/preset-typescript': 7.28.5(@babel/core@7.29.7(supports-color@7.2.0))(supports-color@7.2.0)
       '@babel/traverse': 7.29.10(supports-color@7.2.0)
       '@babel/types': 7.29.11
-      '@react-router/node': 7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
-      '@remix-run/node-fetch-server': 0.13.3
+      '@react-router/node': 7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
       arg: 5.0.2
       babel-dead-code-elimination: 1.0.12(supports-color@7.2.0)
       chokidar: 4.0.1
@@ -5036,7 +5027,7 @@ snapshots:
       vite: 6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1)
       vite-node: 3.2.4(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(supports-color@7.2.0)(yaml@2.9.1)
     optionalDependencies:
-      '@react-router/serve': 7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)
+      '@react-router/serve': 7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)
       typescript: 5.9.3
     transitivePeerDependencies:
       - '@types/node'
@@ -5053,33 +5044,31 @@ snapshots:
       - tsx
       - yaml
 
-  '@react-router/express@7.18.7(express@4.22.1(supports-color@7.2.0))(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)':
+  '@react-router/express@7.18.8(express@4.22.1(supports-color@7.2.0))(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)':
     dependencies:
-      '@react-router/node': 7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
+      '@react-router/node': 7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
       express: 4.22.1(supports-color@7.2.0)
       react-router: 7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     optionalDependencies:
       typescript: 5.9.3
 
-  '@react-router/fs-routes@7.18.7(@react-router/dev@7.18.7(@react-router/serve@7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1))(typescript@5.9.3)':
+  '@react-router/fs-routes@7.18.8(@react-router/dev@7.18.8(@react-router/serve@7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1))(typescript@5.9.3)':
     dependencies:
-      '@react-router/dev': 7.18.7(@react-router/serve@7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1)
+      '@react-router/dev': 7.18.8(@react-router/serve@7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3))(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)(vite@6.4.6(@types/node@25.3.2)(jiti@2.6.1)(lightningcss@1.33.0)(yaml@2.9.1))(yaml@2.9.1)
       minimatch: 9.0.9
     optionalDependencies:
       typescript: 5.9.3
 
-  '@react-router/node@7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)':
+  '@react-router/node@7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)':
     dependencies:
-      '@mjackson/node-fetch-server': 0.2.0
       react-router: 7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     optionalDependencies:
       typescript: 5.9.3
 
-  '@react-router/serve@7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)':
+  '@react-router/serve@7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@7.2.0)(typescript@5.9.3)':
     dependencies:
-      '@mjackson/node-fetch-server': 0.2.0
-      '@react-router/express': 7.18.7(express@4.22.1(supports-color@7.2.0))(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
-      '@react-router/node': 7.18.7(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
+      '@react-router/express': 7.18.8(express@4.22.1(supports-color@7.2.0))(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
+      '@react-router/node': 7.18.8(react-router@7.18.7(@types/react@18.3.33)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
       compression: 1.8.2(supports-color@7.2.0)
       express: 4.22.1(supports-color@7.2.0)
       get-port: 5.1.1
@@ -5103,8 +5092,6 @@ snapshots:
       react: 19.3.1
       react-redux: 9.3.1(@types/react@18.3.33)(react@19.3.1)(redux@5.0.1)
     optional: true
-
-  '@remix-run/node-fetch-server@0.13.3': {}
 
   '@rollup/plugin-commonjs@29.0.3(rollup@4.68.9)':
     dependencies:

@@ -38,6 +38,13 @@ func omitCredentialBodies(event *auditv1.Event) {
 	}
 }
 
+// OmitsRecordedBodies reports whether audit results leave out bodies that the
+// audit policy recorded for the event.
+func OmitsRecordedBodies(event *auditv1.Event) bool {
+	recorded := event.Level == auditv1.LevelRequest || event.Level == auditv1.LevelRequestResponse
+	return recorded && carriesCredentials(event.ObjectRef)
+}
+
 func carriesCredentials(ref *auditv1.ObjectReference) bool {
 	if ref == nil {
 		return false

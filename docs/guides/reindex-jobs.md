@@ -296,6 +296,14 @@ audit logs only by using `policySelector` to select policies that only have
 `auditRules` (no `eventRules`). This avoids reprocessing control plane events
 entirely.
 
+## Known limitation: credentials
+
+Audit results leave out the request and response bodies of events about Secrets,
+tokens, and account keys. A reindex cannot rebuild a complete activity from
+these events, so when the audit policy recorded their bodies it skips them.
+Existing activities stay as they are, and a new or changed policy does not apply
+to those past events.
+
 For the complete field reference, see the [API reference](../api.md).
 
 ## Related documentation

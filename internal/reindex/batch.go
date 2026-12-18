@@ -14,6 +14,7 @@ import (
 
 	"go.miloapis.com/activity/internal/activityprocessor"
 	"go.miloapis.com/activity/internal/processor"
+	"go.miloapis.com/activity/internal/storage"
 	"go.miloapis.com/activity/pkg/apis/activity/v1alpha1"
 )
 
@@ -122,10 +123,15 @@ func fetchEventBatch(
 // evaluateAuditBatch evaluates a batch of audit events using pre-compiled policies.
 func (r *Reindexer) evaluateAuditBatch(ctx context.Context, batch []*auditv1.Event) ([]*v1alpha1.Activity, error) {
 	var activities []*v1alpha1.Activity
+	var kept int
 
 	for _, audit := range batch {
 		// Extract apiGroup and resource from the audit event's ObjectRef
 		if audit.ObjectRef == nil {
+			continue
+		}
+		if storage.OmitsRecordedBodies(audit) {
+			kept++
 			continue
 		}
 		apiGroup := audit.ObjectRef.APIGroup
@@ -167,6 +173,10 @@ func (r *Reindexer) evaluateAuditBatch(ctx context.Context, batch []*auditv1.Eve
 				break // First matching policy wins
 			}
 		}
+	}
+
+	if kept > 0 {
+		klog.InfoS("Skipped audit events whose bodies audit results leave out", "count", kept)
 	}
 
 	klog.V(3).InfoS("Evaluated audit batch",

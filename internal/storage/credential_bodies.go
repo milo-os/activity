@@ -65,6 +65,8 @@ func carriesCredentials(ref *auditv1.ObjectReference) bool {
 		}
 	case "identity.miloapis.com":
 		return resource == "machineaccountkeys" || resource == "serviceaccountkeys"
+	case "notification.miloapis.com":
+		return resource == "emails"
 	}
 	return false
 }

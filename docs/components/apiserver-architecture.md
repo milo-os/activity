@@ -197,6 +197,13 @@ lists of activities and events. A search waits up to 10 seconds for its turn,
 then gets a `429 Too Many Requests` response with a `Retry-After` header.
 Kubernetes clients retry these on their own.
 
+A search holds its turn until its response is written, and has 30 seconds to
+write it. After that the server ends the response and the client sees a
+connection error. A full page needs about 1.1 Mbit/s to arrive in that time
+without compression, so a client on a slower link should accept gzip or ask for
+a smaller `limit`. The server also closes any connection that accepts no data
+for 30 seconds.
+
 ## External References
 - [Kubernetes API Conventions][api-conventions]
 - [Aggregated API Servers][apiserver-aggregation]

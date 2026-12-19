@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,6 +46,13 @@ func (q *blockingQueries) Create(_ context.Context, obj runtime.Object, _ rest.V
 // Config.Complete sets up, for the user named in the X-User header.
 func newSearchTestServer(t *testing.T, queries rest.Storage, total, perUser int) http.Handler {
 	t.Helper()
+	handler, _ := newSearchTestServerOn(t, nil, queries, total, perUser)
+	return handler
+}
+
+// newSearchTestServerOn also returns the listener the server would serve on.
+func newSearchTestServerOn(t *testing.T, listener net.Listener, queries rest.Storage, total, perUser int) (http.Handler, net.Listener) {
+	t.Helper()
 	config := genericapiserver.NewRecommendedConfig(Codecs)
 	config.EffectiveVersion = basecompatibility.NewEffectiveVersionFromString("1.34", "", "")
 	config.ExternalAddress = "127.0.0.1:443"
@@ -57,6 +65,8 @@ func newSearchTestServer(t *testing.T, queries rest.Storage, total, perUser int)
 		return authorizer.DecisionAllow, "", nil
 	})
 
+	config.SecureServing = &genericapiserver.SecureServingInfo{Listener: listener}
+
 	completed := (&Config{GenericConfig: config, ExtraConfig: ExtraConfig{
 		MaxConcurrentSearches: total, MaxConcurrentSearchesPerUser: perUser,
 	}}).Complete()
@@ -65,7 +75,7 @@ func newSearchTestServer(t *testing.T, queries rest.Storage, total, perUser int)
 	group := genericapiserver.NewDefaultAPIGroupInfo(v1alpha1.GroupName, Scheme, metav1.ParameterCodec, Codecs)
 	group.VersionedResourcesStorageMap["v1alpha1"] = map[string]rest.Storage{"auditlogqueries": queries}
 	require.NoError(t, server.InstallAPIGroup(&group))
-	return server.Handler
+	return server.Handler, config.SecureServing.Listener
 }
 
 func search(ctx context.Context, handler http.Handler, userName, queryName string) *httptest.ResponseRecorder {

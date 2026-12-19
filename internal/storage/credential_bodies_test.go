@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -114,6 +115,8 @@ func TestQueryAuditLogs_OmitsCredentialContent(t *testing.T) {
 		{"a machine account key", &auditv1.ObjectReference{APIGroup: "identity.miloapis.com", Resource: "machineaccountkeys"}},
 		{"a service account key", &auditv1.ObjectReference{APIGroup: "identity.miloapis.com", Resource: "serviceaccountkeys"}},
 		{"a service account key in another case", &auditv1.ObjectReference{APIGroup: "Identity.miloapis.com", Resource: "serviceAccountKeys"}},
+		{"an email", &auditv1.ObjectReference{APIGroup: "notification.miloapis.com", Resource: "emails"}},
+		{"an email's status", &auditv1.ObjectReference{APIGroup: "notification.miloapis.com", Resource: "emails", Subresource: "status"}},
 		{"a token review", &auditv1.ObjectReference{APIGroup: "authentication.k8s.io", Resource: "tokenreviews"}},
 		{"an audit query", &auditv1.ObjectReference{APIGroup: "activity.miloapis.com", Resource: "auditlogqueries"}},
 		{"an activity query", &auditv1.ObjectReference{APIGroup: "activity.miloapis.com", Resource: "activityqueries"}},
@@ -152,6 +155,8 @@ func TestQueryAuditLogs_KeepsEveryOtherEventIdentical(t *testing.T) {
 		"another group's secrets":             {APIGroup: "example.com", Resource: "secrets"},
 		"another group's service account":     {APIGroup: "iam.miloapis.com", Resource: "serviceaccounts"},
 		"an activity policy":                  {APIGroup: "activity.miloapis.com", Resource: "activitypolicies"},
+		"an email template":                   {APIGroup: "notification.miloapis.com", Resource: "emailtemplates"},
+		"another group's emails":              {APIGroup: "example.com", Resource: "emails"},
 		"an audit facets query":               {APIGroup: "activity.miloapis.com", Resource: "auditlogfacetsqueries"},
 		"a resource with a similar name":      {Resource: "secretsets"},
 		"a resource without name or version":  {APIGroup: "apps", Resource: "deployments", Subresource: "scale"},
@@ -188,5 +193,104 @@ func TestQueryAuditLogs_CredentialRequestURI(t *testing.T) {
 		if served.RequestURI != want {
 			t.Errorf("requestURI %q was served as %q, want %q", recorded, served.RequestURI, want)
 		}
+	}
+}
+
+func TestQueryAuditLogs_OmitsEveryFormOfSecretContent(t *testing.T) {
+	const secret = `{"apiVersion":"v1","kind":"Secret","data":{"k":"` + credentialMarker + `"}}`
+	const applied = `{"metadata":{"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"` + credentialMarker + `"}}}`
+	for name, tc := range map[string]struct{ verb, request, response string }{
+		"a list":                     {"list", "", `{"kind":"SecretList","items":[` + secret + `]}`},
+		"a collection delete":        {"deletecollection", `{"kind":"DeleteOptions"}`, `{"kind":"SecretList","items":[` + secret + `]}`},
+		"a JSON patch":               {"patch", `[{"op":"add","path":"/data/k","value":"` + credentialMarker + `"}]`, secret},
+		"a merge patch":              {"patch", `{"stringData":{"k":"` + credentialMarker + `"}}`, secret},
+		"a last applied annotation":  {"update", applied, applied},
+		"a response without request": {"get", "", secret},
+	} {
+		t.Run(name, func(t *testing.T) {
+			event := auditv1.Event{
+				Verb: tc.verb, Level: auditv1.LevelRequestResponse,
+				ObjectRef:      &auditv1.ObjectReference{Resource: "secrets", Namespace: "n"},
+				ResponseObject: &runtime.Unknown{Raw: []byte(tc.response)},
+			}
+			if tc.request != "" {
+				event.RequestObject = &runtime.Unknown{Raw: []byte(tc.request)}
+			}
+			want := event
+			want.RequestObject, want.ResponseObject = nil, nil
+			if got, want := queryRecorded(t, toJSON(t, event)), toJSON(t, want); got != want {
+				t.Errorf("served\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// contentFields are paths to recorded content, or to all of the stored event.
+var contentFields = []string{
+	"requestObject", "responseObject", "requestObject.data", "responseObject.data.k",
+	"responseStatus.message", "responseStatus.details", "requestURI", "annotations",
+	"objectRef.data", "user.extra", "event_json",
+}
+
+func TestAuditLogs_ContentCannotBeSearchedOrCounted(t *testing.T) {
+	ctx := context.Background()
+	s := &ClickHouseStorage{conn: &auditRowConn{}, config: ClickHouseConfig{Database: "audit", MaxPageSize: 10}}
+	scope := ScopeContext{Type: types.TenantTypePlatform}
+
+	if _, err := s.QueryAuditLogs(ctx, v1alpha1.AuditLogQuerySpec{Filter: `objectRef.resource == "secrets"`}, scope); err != nil {
+		t.Fatalf("a search refused a supported filter: %v", err)
+	}
+	if _, err := s.QueryAuditLogFacets(ctx, AuditLogFacetQuerySpec{Facets: []FacetFieldSpec{{Field: "verb"}}}, scope); err != nil {
+		t.Fatalf("a facet query refused a supported field: %v", err)
+	}
+
+	for _, field := range contentFields {
+		t.Run(field, func(t *testing.T) {
+			for _, filter := range []string{
+				field + ` == "x"`,
+				field + `.contains("x")`,
+				field + `.startsWith("x")`,
+				`verb == "get" || ` + field + ` == "x"`,
+				`"x" in ` + field,
+			} {
+				if _, err := s.QueryAuditLogs(ctx, v1alpha1.AuditLogQuerySpec{Filter: filter}, scope); err == nil {
+					t.Errorf("a search accepted the filter %s", filter)
+				}
+				if _, err := s.QueryAuditLogFacets(ctx, AuditLogFacetQuerySpec{
+					Filter: filter, Facets: []FacetFieldSpec{{Field: "verb"}},
+				}, scope); err == nil {
+					t.Errorf("a facet query accepted the filter %s", filter)
+				}
+			}
+			if _, err := s.QueryAuditLogFacets(ctx, AuditLogFacetQuerySpec{Facets: []FacetFieldSpec{{Field: field}}}, scope); err == nil {
+				t.Errorf("a facet query counted %s", field)
+			}
+		})
+	}
+
+	for _, filter := range []string{`objectRef["data"] == "x"`, `responseStatus["message"].contains("x")`, `has(responseStatus.message)`} {
+		if _, err := s.QueryAuditLogs(ctx, v1alpha1.AuditLogQuerySpec{Filter: filter}, scope); err == nil {
+			t.Errorf("a search accepted the filter %s", filter)
+		}
+	}
+}
+
+func TestQueryAuditLogs_CursorHoldsNoContent(t *testing.T) {
+	event := toJSON(t, recordedEvent(&auditv1.ObjectReference{Resource: "secrets"}))
+	s := &ClickHouseStorage{
+		conn:   &auditRowConn{rows: []string{event, event}},
+		config: ClickHouseConfig{Database: "audit", MaxPageSize: 10},
+	}
+	result, err := s.QueryAuditLogs(context.Background(), v1alpha1.AuditLogQuerySpec{Limit: 1},
+		ScopeContext{Type: types.TenantTypePlatform})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := base64.URLEncoding.DecodeString(result.Continue)
+	if err != nil || len(cursor) == 0 {
+		t.Fatalf("got cursor %q, error %v", cursor, err)
+	}
+	if strings.Contains(string(cursor), credentialMarker) {
+		t.Errorf("the cursor holds a recorded value: %s", cursor)
 	}
 }

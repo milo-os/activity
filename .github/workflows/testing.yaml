@@ -23,6 +23,31 @@ jobs:
         run: go test -timeout 5m ./...
       - name: Validate and test example ActivityPolicies
         run: go run ./cmd/activitytool test --fail-on-untested --fail-on-untested-rules --policies examples/basic-kubernetes test/policies
+  clickhouse-tests:
+    name: Paging tests against ClickHouse
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.10.3.7-alpine
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-retries 12
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Page through stored records
+        env:
+          ACTIVITY_TEST_CLICKHOUSE_ADDRESS: localhost:9000
+        run: go test -count=1 -run TestPagingReturnsEveryRecordOnce ./internal/storage
   activitytool-image:
     name: Policy tests in the activitytool image
     runs-on: ubuntu-latest

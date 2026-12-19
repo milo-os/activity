@@ -104,7 +104,8 @@ kubectl activity audit --start-time "2024-01-01T00:00:00Z" --end-time "2024-01-3
 Control result pagination across all commands:
 
 ```bash
-# Limit results per page (default: 25)
+# Limit results per page (default: 25). A page holds fewer when results are
+# large; the output says when there are more.
 kubectl activity audit --limit 100
 
 # Get next page using continuation token

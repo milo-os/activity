@@ -114,12 +114,18 @@ func (b *ClickHouseEventQueryBackend) QueryEvents(ctx context.Context, spec v1al
 	limit := resolveEventQueryLimit(spec.Limit)
 
 	var events []v1alpha1.EventRecord
+	page := newPageLimiter(limit, b.config.MaxPageBytes)
 	for rows.Next() {
 		var eventJSON string
-		if err := rows.Scan(&eventJSON); err != nil {
+		var sent bool
+		if err := rows.Scan(&eventJSON, &sent); err != nil {
 			metrics.ClickHouseQueryErrors.WithLabelValues("scan").Inc()
 			klog.ErrorS(err, "Failed to scan EventQuery row")
 			return nil, fmt.Errorf("unable to retrieve events. Try again or contact support if the problem persists")
+		}
+
+		if !page.admit(eventJSON, sent) {
+			break
 		}
 
 		var event eventsv1.Event
@@ -138,15 +144,11 @@ func (b *ClickHouseEventQueryBackend) QueryEvents(ctx context.Context, spec v1al
 		return nil, fmt.Errorf("unable to retrieve events. Try again or contact support if the problem persists")
 	}
 
-	// Check whether more results exist (we fetched limit+1)
 	var continueToken string
-	if int32(len(events)) > limit {
-		events = events[:limit]
-		if len(events) > 0 {
-			lastEvent := events[len(events)-1]
-			continueToken = encodeEventQueryCursor(lastEvent, spec)
-		}
+	if page.more {
+		continueToken = encodeEventQueryCursor(page.rows, spec)
 	}
+	page.observe("events")
 
 	klog.V(4).InfoS("EventQuery completed",
 		"rowsReturned", len(events),
@@ -209,38 +211,30 @@ func (b *ClickHouseEventQueryBackend) buildQuery(_ context.Context, spec v1alpha
 		args = append(args, fieldArgs...)
 	}
 
-	// Pagination cursor — decode offset from opaque continue token
+	// Pagination cursor: decode the number of rows already returned
+	var offset int32
 	if spec.Continue != "" {
-		offset, err := decodeEventQueryCursor(spec.Continue, spec)
-		if err != nil {
+		var err error
+		if offset, err = decodeEventQueryCursor(spec.Continue, spec); err != nil {
 			return "", nil, err
 		}
-		// Offset-based pagination: skip rows already returned in previous pages
-		limit := resolveEventQueryLimit(spec.Limit)
-		query := fmt.Sprintf("SELECT event_json FROM %s.%s", b.config.Database, "k8s_events")
-		if len(conditions) > 0 {
-			query += " WHERE " + strings.Join(conditions, " AND ")
-		}
-		query += buildEventQueryOrderBy(scope)
-		query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit+1, offset)
-		return query, args, nil
 	}
 
-	query := fmt.Sprintf("SELECT event_json FROM %s.%s", b.config.Database, "k8s_events")
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
-	query += buildEventQueryOrderBy(scope)
-
-	limit := resolveEventQueryLimit(spec.Limit)
-	query += fmt.Sprintf(" LIMIT %d", limit+1)
-
-	return query, args, nil
+	return pageQuery{
+		from:         b.config.Database + ".k8s_events",
+		json:         "event_json",
+		conditions:   conditions,
+		keys:         eventQueryKeys(scope),
+		hourBucketed: true,
+		limit:        resolveEventQueryLimit(spec.Limit),
+		offset:       offset,
+		maxBytes:     b.config.MaxPageBytes,
+	}.sql(), args, nil
 }
 
-// buildEventQueryOrderBy returns an ORDER BY clause that matches the k8s_events primary
-// key and projections for efficient index use. The clause is scope-aware so ClickHouse
-// can select the best projection for each query pattern.
+// eventQueryKeys returns sort keys that match the k8s_events primary key and
+// projections for efficient index use. They are scope-aware so ClickHouse can
+// select the best projection for each query pattern.
 //
 // Primary key: (toStartOfHour(last_timestamp), last_timestamp, scope_type, scope_name,
 //
@@ -250,13 +244,13 @@ func (b *ClickHouseEventQueryBackend) buildQuery(_ context.Context, spec v1alpha
 //   - platform_query_projection:          (toStartOfHour, last_timestamp, regarding_api_group, regarding_kind, type, uid)
 //   - regarding_object_query_projection:  (toStartOfHour, last_timestamp, regarding_api_group, regarding_kind, scope_type, scope_name, type, uid)
 //   - source_query_projection:            (toStartOfHour, last_timestamp, source_component, scope_type, scope_name, regarding_api_group, regarding_kind, type, uid)
-func buildEventQueryOrderBy(scope ScopeContext) string {
+func eventQueryKeys(scope ScopeContext) []string {
 	if scope.Type == "" || scope.Type == types.TenantTypePlatform {
 		// Platform scope: no scope filter — use platform_query_projection sort order
-		return " ORDER BY toStartOfHour(last_timestamp) DESC, last_timestamp DESC, regarding_api_group DESC, regarding_kind DESC, type DESC, uid DESC"
+		return []string{"last_timestamp", "regarding_api_group", "regarding_kind", "type", "uid"}
 	}
 	// Tenant-scoped (organization, project, user): match hour-bucketed primary key
-	return " ORDER BY toStartOfHour(last_timestamp) DESC, last_timestamp DESC, scope_type DESC, scope_name DESC, regarding_api_group DESC, regarding_kind DESC, type DESC, uid DESC"
+	return []string{"last_timestamp", "scope_type", "scope_name", "regarding_api_group", "regarding_kind", "type", "uid"}
 }
 
 // buildScopeConditions returns WHERE conditions for scope-based multi-tenancy filtering.
@@ -320,8 +314,8 @@ func hashEventQueryParams(spec v1alpha1.EventQuerySpec) string {
 }
 
 // encodeEventQueryCursor creates a base64-encoded pagination token.
-// The offset is computed from the position of the last event returned.
-func encodeEventQueryCursor(lastEvent v1alpha1.EventRecord, spec v1alpha1.EventQuerySpec) string {
+// The offset is the number of rows read so far, including rows on this page.
+func encodeEventQueryCursor(rows int32, spec v1alpha1.EventQuerySpec) string {
 	// Determine the current page's starting offset from the Continue token, if any
 	currentOffset := int32(0)
 	if spec.Continue != "" {
@@ -330,8 +324,7 @@ func encodeEventQueryCursor(lastEvent v1alpha1.EventRecord, spec v1alpha1.EventQ
 		}
 	}
 
-	limit := resolveEventQueryLimit(spec.Limit)
-	nextOffset := currentOffset + limit
+	nextOffset := currentOffset + rows
 
 	data := eventQueryCursorData{
 		Offset:    nextOffset,

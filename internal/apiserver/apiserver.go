@@ -129,7 +129,10 @@ func (cfg *Config) Complete() CompletedConfig {
 	limiter := newSearchLimiter(cfg.ExtraConfig.MaxConcurrentSearches, cfg.ExtraConfig.MaxConcurrentSearchesPerUser)
 	buildHandlerChain := cfg.GenericConfig.BuildHandlerChainFunc
 	cfg.GenericConfig.BuildHandlerChainFunc = func(apiHandler http.Handler, c *genericapiserver.Config) http.Handler {
-		return buildHandlerChain(limiter.wrap(apiHandler), c)
+		return withSearchWriteDeadline(buildHandlerChain(limiter.wrap(apiHandler), c), c.RequestInfoResolver, responseWriteTimeout)
+	}
+	if serving := cfg.GenericConfig.SecureServing; serving != nil && serving.Listener != nil {
+		serving.Listener = stalledWriteListener{Listener: serving.Listener, timeout: responseWriteTimeout}
 	}
 
 	c := completedConfig{

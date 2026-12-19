@@ -41,6 +41,16 @@ type cursorData struct {
 	AuditID   string    `json:"a"` // Audit ID for tie-breaking
 	QueryHash string    `json:"h"` // Hash of query parameters
 	IssuedAt  time.Time `json:"i"` // When cursor was created (for expiration)
+
+	// Keys are the last row's values for the columns after the timestamp in
+	// auditLogKeys. The audit ID alone can't break a tie between rows that are
+	// sorted by other columns first. Cursors from older servers have none.
+	Keys []string `json:"k,omitempty"`
+
+	// Rows is how many rows filled the previous page when their size, not the
+	// limit, ended it. The next page reads a few times as many instead of the
+	// full limit, so paging through large records stays cheap.
+	Rows int32 `json:"r,omitempty"`
 }
 
 // hashQueryParams creates a hash to validate cursors are used with matching queries.
@@ -60,12 +70,12 @@ func hashQueryParams(spec v1alpha1.AuditLogQuerySpec) string {
 
 // encodeCursor creates a base64-encoded pagination token containing position and validation data.
 func encodeCursor(timestamp time.Time, auditID string, spec v1alpha1.AuditLogQuerySpec) string {
-	data := cursorData{
-		Timestamp: timestamp,
-		AuditID:   auditID,
-		QueryHash: hashQueryParams(spec),
-		IssuedAt:  time.Now(),
-	}
+	return encodeCursorData(cursorData{Timestamp: timestamp, AuditID: auditID}, spec)
+}
+
+func encodeCursorData(data cursorData, spec v1alpha1.AuditLogQuerySpec) string {
+	data.QueryHash = hashQueryParams(spec)
+	data.IssuedAt = time.Now()
 
 	jsonData, _ := json.Marshal(data)
 	return base64.URLEncoding.EncodeToString(jsonData)
@@ -82,34 +92,39 @@ func ValidateCursor(cursor string, spec v1alpha1.AuditLogQuerySpec) error {
 // decodeCursor validates and extracts pagination state from a cursor token.
 // Returns an error if the cursor is malformed, expired, or doesn't match the current query.
 func decodeCursor(cursor string, spec v1alpha1.AuditLogQuerySpec) (time.Time, string, error) {
+	data, err := decodeCursorData(cursor, spec)
+	return data.Timestamp, data.AuditID, err
+}
+
+func decodeCursorData(cursor string, spec v1alpha1.AuditLogQuerySpec) (cursorData, error) {
 	decoded, err := base64.URLEncoding.DecodeString(cursor)
 	if err != nil {
-		return time.Time{}, "", fmt.Errorf("cannot decode pagination cursor: %w", err)
+		return cursorData{}, fmt.Errorf("cannot decode pagination cursor: %w", err)
 	}
 
 	var data cursorData
 	if err := json.Unmarshal(decoded, &data); err != nil {
-		return time.Time{}, "", fmt.Errorf("cursor format is invalid. Start a new query")
+		return cursorData{}, fmt.Errorf("cursor format is invalid. Start a new query")
 	}
 
 	currentHash := hashQueryParams(spec)
 	if data.QueryHash != currentHash {
-		return time.Time{}, "", fmt.Errorf("cannot use cursor because query parameters changed. Start a new query without the continueAfter parameter")
+		return cursorData{}, fmt.Errorf("cannot use cursor because query parameters changed. Start a new query without the continueAfter parameter")
 	}
 
 	if data.IssuedAt.IsZero() {
-		return time.Time{}, "", fmt.Errorf("cursor format is invalid. Start a new query")
+		return cursorData{}, fmt.Errorf("cursor format is invalid. Start a new query")
 	}
 
 	age := time.Since(data.IssuedAt)
 	if age > cursorTTL {
-		return time.Time{}, "", fmt.Errorf("cursor expired after %v. Cursors are valid for %v. Start a new query without the continueAfter parameter",
+		return cursorData{}, fmt.Errorf("cursor expired after %v. Cursors are valid for %v. Start a new query without the continueAfter parameter",
 			age.Round(time.Second),
 			cursorTTL,
 		)
 	}
 
-	return data.Timestamp, data.AuditID, nil
+	return data, nil
 }
 
 // ClickHouseConfig configures the ClickHouse connection and query limits.
@@ -127,6 +142,7 @@ type ClickHouseConfig struct {
 
 	MaxQueryWindow time.Duration // Maximum allowed time range for queries
 	MaxPageSize    int32         // Maximum results per page
+	MaxPageBytes   int64         // Maximum encoded size of a page; DefaultMaxPageBytes if unset
 }
 
 // ClickHouseStorage implements audit log storage using ClickHouse.
@@ -227,6 +243,14 @@ func (s *ClickHouseStorage) Config() ClickHouseConfig {
 	return s.config
 }
 
+// WithMaxPageBytes returns storage that shares the connection but has its own
+// page size.
+func (s *ClickHouseStorage) WithMaxPageBytes(maxBytes int64) *ClickHouseStorage {
+	config := s.config
+	config.MaxPageBytes = maxBytes
+	return &ClickHouseStorage{conn: s.conn, config: config}
+}
+
 func (s *ClickHouseStorage) GetMaxQueryWindow() time.Duration {
 	return s.config.MaxQueryWindow
 }
@@ -247,8 +271,32 @@ type ScopeContext struct {
 	Name string // scope identifier (org name, project name, etc.)
 }
 
+// pageLimit returns the number of results a page may hold.
+func (s *ClickHouseStorage) pageLimit(requested int32) int32 {
+	if requested <= 0 {
+		requested = 100
+	}
+	return min(requested, s.config.MaxPageSize)
+}
+
+// auditPageLimit is pageLimit, reduced while a query pages through records so
+// large that their size ends each page.
+func (s *ClickHouseStorage) auditPageLimit(spec v1alpha1.AuditLogQuerySpec) int32 {
+	limit := s.pageLimit(spec.Limit)
+	if spec.Continue == "" {
+		return limit
+	}
+	if cursor, err := decodeCursorData(spec.Continue, spec); err == nil && cursor.Rows > 0 && cursor.Rows < limit/4 {
+		return min(limit, max(cursor.Rows*4, 10))
+	}
+	return limit
+}
+
 // QueryAuditLogs retrieves audit logs matching the query specification and scope.
 // The spec parameter must be pre-validated by the API layer.
+//
+// A page holds fewer results than the limit when they are large. Continue is
+// then set, and the next page starts with the first result left out.
 func (s *ClickHouseStorage) QueryAuditLogs(ctx context.Context, spec v1alpha1.AuditLogQuerySpec, scope ScopeContext) (*QueryResult, error) {
 	ctx, span := tracer.Start(ctx, "clickhouse.query",
 		trace.WithSpanKind(trace.SpanKindClient),
@@ -360,26 +408,28 @@ func (s *ClickHouseStorage) QueryAuditLogs(ctx context.Context, spec v1alpha1.Au
 	metrics.ClickHouseQueryDuration.WithLabelValues("query").Observe(queryDuration)
 	span.SetAttributes(attribute.Float64("db.query_duration_seconds", queryDuration))
 
-	// Determine the limit
-	limit := spec.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > s.config.MaxPageSize {
-		limit = s.config.MaxPageSize
-	}
-
 	var events []auditv1.Event
 	var unmarshalErrors int
+	var last cursorData
+	limit := s.auditPageLimit(spec)
+	page := newPageLimiter(limit, s.config.MaxPageBytes)
 	for rows.Next() {
-		var eventJSON string
-		if err := rows.Scan(&eventJSON); err != nil {
+		var eventJSON, auditID string
+		var sent bool
+		var timestamp int64
+		var keys []string
+		if err := rows.Scan(&eventJSON, &sent, &timestamp, &auditID, &keys); err != nil {
 			klog.ErrorS(err, "Failed to scan row",
 				"traceID", traceID,
 				"spanID", spanID,
 			)
 			return nil, fmt.Errorf("unable to retrieve audit logs. Try again or contact support if the problem persists")
 		}
+
+		if !page.admit(eventJSON, sent) {
+			break
+		}
+		last = cursorData{Timestamp: time.UnixMilli(timestamp).UTC(), AuditID: auditID, Keys: keys}
 
 		var event auditv1.Event
 		if err := json.Unmarshal([]byte(eventJSON), &event); err != nil {
@@ -418,15 +468,14 @@ func (s *ClickHouseStorage) QueryAuditLogs(ctx context.Context, spec v1alpha1.Au
 		)
 	}
 
-	// Check if we have more results (we fetched limit+1)
 	var continueAfter string
-	if int32(len(events)) > limit {
-		events = events[:limit]
-		if len(events) > 0 {
-			lastEvent := events[len(events)-1]
-			continueAfter = encodeCursor(lastEvent.StageTimestamp.Time, string(lastEvent.AuditID), spec)
+	if page.more {
+		if page.short || limit < s.pageLimit(spec.Limit) {
+			last.Rows = page.rows
 		}
+		continueAfter = encodeCursorData(last, spec)
 	}
+	page.observe("audit_logs")
 
 	// Record successful query metrics
 	metrics.ClickHouseQueryTotal.WithLabelValues("success").Inc()
@@ -486,11 +535,24 @@ func hasAPIGroupFilter(filter string) bool {
 		strings.Contains(filter, "api_group")
 }
 
+// auditLogKeys returns the sort keys for a search. They match the primary key
+// or a projection, so that ClickHouse can read in order.
+func auditLogKeys(filter string, scope ScopeContext) []string {
+	switch {
+	case scope.Type == types.TenantTypePlatform && hasUserFilter(filter):
+		return []string{"timestamp", "user", "api_group", "resource", "audit_id"} // user_query_projection
+	case scope.Type == types.TenantTypePlatform:
+		return []string{"timestamp", "api_group", "resource", "audit_id"} // platform_query_projection
+	case scope.Type == types.TenantTypeUser:
+		return []string{"timestamp", "user_uid", "api_group", "resource", "audit_id"} // user_uid_query_projection
+	default:
+		return []string{"timestamp", "scope_type", "scope_name", "user", "audit_id"} // primary key
+	}
+}
+
 // buildQuery constructs a ClickHouse SQL query from the query spec
 func (s *ClickHouseStorage) buildQuery(ctx context.Context, spec v1alpha1.AuditLogQuerySpec, scope ScopeContext) (string, []interface{}, error) {
 	var args []interface{}
-
-	query := fmt.Sprintf("SELECT event_json FROM %s.audit_logs", s.config.Database)
 
 	var conditions []string
 
@@ -551,57 +613,48 @@ func (s *ClickHouseStorage) buildQuery(ctx context.Context, spec v1alpha1.AuditL
 		}
 	}
 
-	// Cursor pagination using timestamp and audit_id.
-	// Since timestamp is the second sort key (after toStartOfHour), we need to handle
-	// both hour boundaries and exact timestamps for correct pagination.
+	keys := auditLogKeys(spec.Filter, scope)
+
+	// Continue after the last row of the previous page, comparing every sort key
+	// so that rows with the same timestamp are neither skipped nor repeated.
 	if spec.Continue != "" {
-		cursorTime, cursorAuditID, err := decodeCursor(spec.Continue, spec)
+		cursor, err := decodeCursorData(spec.Continue, spec)
 		if err != nil {
 			return "", nil, err
 		}
-
-		// Pagination logic: continue from where we left off
-		// 1. Hour bucket is earlier, OR
-		// 2. Same hour bucket but timestamp is earlier, OR
-		// 3. Same timestamp but audit_id is earlier (for tie-breaking)
-		conditions = append(conditions, "(toStartOfHour(timestamp) < toStartOfHour(?) OR (toStartOfHour(timestamp) = toStartOfHour(?) AND timestamp < ?) OR (timestamp = ? AND audit_id < ?))")
-		args = append(args, cursorTime, cursorTime, cursorTime, cursorTime, cursorAuditID)
-	}
-
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
-
-	// ORDER BY must match projection/primary key sort order for ClickHouse
-	// to efficiently use indexes and projections.
-	// Timestamp is second to ensure strict chronological ordering within each hour.
-	if scope.Type == "platform" {
-		if hasUserFilter(spec.Filter) {
-			// User filter present: use user_query_projection
-			query += " ORDER BY toStartOfHour(timestamp) DESC, timestamp DESC, user DESC, api_group DESC, resource DESC, audit_id DESC"
-		} else {
-			// No user filter: use platform_query_projection
-			query += " ORDER BY toStartOfHour(timestamp) DESC, timestamp DESC, api_group DESC, resource DESC, audit_id DESC"
+		tied, values := []string{"audit_id"}, []string{cursor.AuditID}
+		if len(cursor.Keys) == len(keys)-1 {
+			tied, values = keys[1:], cursor.Keys
 		}
-	} else if scope.Type == types.TenantTypeUser {
-		// User-scoped: use user_uid_query_projection to filter by UID
-		query += " ORDER BY toStartOfHour(timestamp) DESC, timestamp DESC, user_uid DESC, api_group DESC, resource DESC, audit_id DESC"
-	} else {
-		// Tenant-scoped: match hour-bucketed primary key for efficient index use
-		query += " ORDER BY toStartOfHour(timestamp) DESC, timestamp DESC, scope_type DESC, scope_name DESC, user DESC, audit_id DESC"
+		params := strings.Repeat("?, ", len(tied)-1) + "toUUIDOrZero(?)"
+
+		// Bound as a time, the cursor would lose its milliseconds.
+		const at = "fromUnixTimestamp64Milli(toInt64(?))"
+		millis := cursor.Timestamp.UnixMilli()
+		conditions = append(conditions, fmt.Sprintf(
+			"(toStartOfHour(timestamp) < toStartOfHour(%s) OR (toStartOfHour(timestamp) = toStartOfHour(%s) AND timestamp < %s) OR (timestamp = %s AND (%s) < (%s)))",
+			at, at, at, at, strings.Join(tied, ", "), params))
+		args = append(args, millis, millis, millis, millis)
+		for _, value := range values {
+			args = append(args, value)
+		}
 	}
 
-	limit := spec.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > s.config.MaxPageSize {
-		limit = s.config.MaxPageSize
+	names := make([]string, 0, len(keys)-1)
+	for i := range keys[1:] {
+		names = append(names, fmt.Sprintf("toString(page_key%d)", i+2))
 	}
 
-	query += fmt.Sprintf(" LIMIT %d", limit+1)
-
-	return query, args, nil
+	return pageQuery{
+		from:         s.config.Database + ".audit_logs",
+		json:         "event_json",
+		conditions:   conditions,
+		keys:         keys,
+		hourBucketed: true,
+		returns:      []string{"toUnixTimestamp64Milli(page_key1)", names[len(names)-1], "[" + strings.Join(names, ", ") + "]"},
+		limit:        s.auditPageLimit(spec),
+		maxBytes:     s.config.MaxPageBytes,
+	}.sql(), args, nil
 }
 
 // ActivityQuerySpec defines the query parameters for listing activities.
@@ -677,20 +730,17 @@ func (s *ClickHouseStorage) QueryActivities(ctx context.Context, spec ActivityQu
 	}
 	defer rows.Close()
 
-	limit := spec.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > s.config.MaxPageSize {
-		limit = s.config.MaxPageSize
-	}
-
 	var activities []string
+	page := newPageLimiter(s.pageLimit(spec.Limit), s.config.MaxPageBytes)
 	for rows.Next() {
 		var activityJSON string
-		if err := rows.Scan(&activityJSON); err != nil {
+		var sent bool
+		if err := rows.Scan(&activityJSON, &sent); err != nil {
 			klog.ErrorS(err, "Failed to scan activity row")
 			return nil, fmt.Errorf("unable to retrieve activities. Try again or contact support if the problem persists")
+		}
+		if !page.admit(activityJSON, sent) {
+			break
 		}
 		activities = append(activities, activityJSON)
 	}
@@ -700,15 +750,11 @@ func (s *ClickHouseStorage) QueryActivities(ctx context.Context, spec ActivityQu
 		return nil, fmt.Errorf("unable to retrieve activities. Try again or contact support if the problem persists")
 	}
 
-	// Check for more results
 	var continueToken string
-	if int32(len(activities)) > limit {
-		activities = activities[:limit]
-		// Create continue token from last activity timestamp
-		if len(activities) > 0 {
-			continueToken = encodeActivityCursor(activities[len(activities)-1], spec)
-		}
+	if page.more {
+		continueToken = encodeActivityCursor(activities[len(activities)-1], spec)
 	}
+	page.observe("activities")
 
 	span.SetAttributes(
 		attribute.Int("db.rows_returned", len(activities)),
@@ -747,8 +793,6 @@ func userScopeActivityCondition(userUID string) (string, []interface{}) {
 
 func (s *ClickHouseStorage) buildActivityQuery(ctx context.Context, spec ActivityQuerySpec, scope ScopeContext) (string, []interface{}, error) {
 	var args []interface{}
-	query := fmt.Sprintf("SELECT activity_json FROM %s.activities", s.config.Database)
-
 	var conditions []string
 
 	// Scope filtering
@@ -828,26 +872,18 @@ func (s *ClickHouseStorage) buildActivityQuery(ctx context.Context, spec Activit
 		args = append(args, cursorTime, cursorTime, cursorTime, cursorTime, cursorName)
 	}
 
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
-	}
-
 	// The time prefix matches the primary key and every projection, keeping
 	// read-in-order. Ties break on the cursor's column; anything else can skip
 	// or repeat rows at a page boundary.
-	query += " ORDER BY toStartOfHour(timestamp) DESC, timestamp DESC, activity_name DESC"
-
-	// Limit
-	limit := spec.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > s.config.MaxPageSize {
-		limit = s.config.MaxPageSize
-	}
-	query += fmt.Sprintf(" LIMIT %d", limit+1)
-
-	return query, args, nil
+	return pageQuery{
+		from:         s.config.Database + ".activities",
+		json:         "activity_json",
+		conditions:   conditions,
+		keys:         []string{"timestamp", "activity_name"},
+		hourBucketed: true,
+		limit:        s.pageLimit(spec.Limit),
+		maxBytes:     s.config.MaxPageBytes,
+	}.sql(), args, nil
 }
 
 // activityCursorData encodes pagination state for activity queries.

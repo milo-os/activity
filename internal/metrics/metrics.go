@@ -57,6 +57,38 @@ var (
 		},
 	)
 
+	// QueryShortPages tracks pages that ended early because their results were large
+	QueryShortPages = metrics.NewCounterVec(
+		&metrics.CounterOpts{
+			Namespace:      namespace,
+			Name:           "query_short_pages_total",
+			Help:           "Total number of result pages that held fewer results than requested because of their size",
+			StabilityLevel: metrics.ALPHA,
+		},
+		[]string{"query"},
+	)
+
+	// SearchesInFlight tracks searches that hold a page of results in memory
+	SearchesInFlight = metrics.NewGauge(
+		&metrics.GaugeOpts{
+			Namespace:      namespace,
+			Name:           "searches_in_flight",
+			Help:           "Number of searches being served",
+			StabilityLevel: metrics.ALPHA,
+		},
+	)
+
+	// SearchesRejectedTotal tracks searches refused because too many were running
+	SearchesRejectedTotal = metrics.NewCounterVec(
+		&metrics.CounterOpts{
+			Namespace:      namespace,
+			Name:           "searches_rejected_total",
+			Help:           "Total number of searches refused because too many were running for the user or the server",
+			StabilityLevel: metrics.ALPHA,
+		},
+		[]string{"limit"},
+	)
+
 	// CELFilterParseDuration tracks CEL filter parsing time
 	CELFilterParseDuration = metrics.NewHistogram(
 		&metrics.HistogramOpts{
@@ -168,6 +200,9 @@ func init() {
 		ClickHouseQueryTotal,
 		ClickHouseQueryErrors,
 		AuditLogQueryResults,
+		QueryShortPages,
+		SearchesInFlight,
+		SearchesRejectedTotal,
 		CELFilterParseDuration,
 		CELFilterErrors,
 		AuditLogQueriesByScope,

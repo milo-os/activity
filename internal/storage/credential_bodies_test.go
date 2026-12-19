@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	auditv1 "k8s.io/apiserver/pkg/apis/audit/v1"
@@ -17,34 +16,6 @@ import (
 )
 
 const credentialMarker = "synthetic-credential"
-
-type auditRowConn struct {
-	driver.Conn
-	rows []string
-}
-
-func (c *auditRowConn) Query(context.Context, string, ...any) (driver.Rows, error) {
-	return &auditRows{rows: c.rows}, nil
-}
-
-type auditRows struct {
-	driver.Rows
-	rows []string
-	next int
-}
-
-func (r *auditRows) Next() bool {
-	r.next++
-	return r.next <= len(r.rows)
-}
-
-func (r *auditRows) Scan(dest ...any) error {
-	*dest[0].(*string) = r.rows[r.next-1]
-	return nil
-}
-
-func (r *auditRows) Err() error   { return nil }
-func (r *auditRows) Close() error { return nil }
 
 func recordedEvent(ref *auditv1.ObjectReference) auditv1.Event {
 	return auditv1.Event{
@@ -75,7 +46,7 @@ func recordedEvent(ref *auditv1.ObjectReference) auditv1.Event {
 func queryRecorded(t *testing.T, recorded string) string {
 	t.Helper()
 	s := &ClickHouseStorage{
-		conn:   &auditRowConn{rows: []string{recorded}},
+		conn:   &recordConn{records: []string{recorded}},
 		config: ClickHouseConfig{Database: "audit", MaxPageSize: 10},
 	}
 	result, err := s.QueryAuditLogs(context.Background(),
@@ -234,7 +205,7 @@ var contentFields = []string{
 
 func TestAuditLogs_ContentCannotBeSearchedOrCounted(t *testing.T) {
 	ctx := context.Background()
-	s := &ClickHouseStorage{conn: &auditRowConn{}, config: ClickHouseConfig{Database: "audit", MaxPageSize: 10}}
+	s := &ClickHouseStorage{conn: &recordConn{}, config: ClickHouseConfig{Database: "audit", MaxPageSize: 10}}
 	scope := ScopeContext{Type: types.TenantTypePlatform}
 
 	if _, err := s.QueryAuditLogs(ctx, v1alpha1.AuditLogQuerySpec{Filter: `objectRef.resource == "secrets"`}, scope); err != nil {
@@ -278,7 +249,7 @@ func TestAuditLogs_ContentCannotBeSearchedOrCounted(t *testing.T) {
 func TestQueryAuditLogs_CursorHoldsNoContent(t *testing.T) {
 	event := toJSON(t, recordedEvent(&auditv1.ObjectReference{Resource: "secrets"}))
 	s := &ClickHouseStorage{
-		conn:   &auditRowConn{rows: []string{event, event}},
+		conn:   &recordConn{records: []string{event, event}},
 		config: ClickHouseConfig{Database: "audit", MaxPageSize: 10},
 	}
 	result, err := s.QueryAuditLogs(context.Background(), v1alpha1.AuditLogQuerySpec{Limit: 1},

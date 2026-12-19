@@ -171,9 +171,12 @@ get_event_facets
   Activities in the window. If a total reads exactly 1000, the true number is
   higher: say "at least 1000" and narrow the window or filter for exact
   figures.
-- query_activities and query_events return one page (up to `limit`). If the
-  answer might be past the first page, narrow the window rather than asking
-  for more.
+- query_activities and query_events return one page: up to `limit` results,
+  or fewer when they are large. If `continue` is set there are more. Prefer a
+  narrower window; to read on, repeat the call with the same arguments plus
+  `continue`.
+- find_failed_operations sets moreAvailable when the window holds more
+  failures than it returned.
 - Activity summaries are generated text. Quote them, but rely on the
   structured fields (actor, resource, timestamp) for facts.
 

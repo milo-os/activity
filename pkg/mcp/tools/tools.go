@@ -352,6 +352,33 @@ func (p *ToolProvider) RegisterToolsWithOptions(server *mcp.Server, opts Registe
 	}, p.handleGetEventFacets)
 }
 
+// summaryActivityLimit is how many activities the summarizing tools read.
+const summaryActivityLimit = 1000
+
+// collectActivities runs a query and follows its cursor until it has as many
+// activities as the query's limit, since a page can hold fewer.
+func collectActivities(ctx context.Context, c activityclient.ActivityV1alpha1Interface, query *v1alpha1.ActivityQuery) (*v1alpha1.ActivityQuery, error) {
+	result, err := c.ActivityQueries().Create(ctx, query, metav1.CreateOptions{})
+	if err != nil {
+		return nil, err
+	}
+	limit := int(query.Spec.Limit)
+	for result.Status.Continue != "" && len(result.Status.Results) < limit {
+		next := query.DeepCopy()
+		next.Spec.Continue = result.Status.Continue
+		page, err := c.ActivityQueries().Create(ctx, next, metav1.CreateOptions{})
+		if err != nil {
+			return nil, err
+		}
+		result.Status.Results = append(result.Status.Results, page.Status.Results...)
+		result.Status.Continue = page.Status.Continue
+	}
+	if len(result.Status.Results) > limit {
+		result.Status.Results = result.Status.Results[:limit]
+	}
+	return result, nil
+}
+
 // =============================================================================
 // Query Audit Logs
 // =============================================================================
@@ -369,6 +396,10 @@ type QueryAuditLogsArgs struct {
 
 	// Limit is the maximum number of results to return.
 	Limit int `json:"limit,omitempty"`
+
+	// Continue is the cursor from a previous result. Keep the other arguments
+	// the same.
+	Continue string `json:"continue,omitempty"`
 }
 
 func (p *ToolProvider) handleQueryAuditLogs(ctx context.Context, req *mcp.CallToolRequest, args QueryAuditLogsArgs) (*mcp.CallToolResult, any, error) {
@@ -391,6 +422,7 @@ func (p *ToolProvider) handleQueryAuditLogs(ctx context.Context, req *mcp.CallTo
 			EndTime:   args.EndTime,
 			Filter:    args.Filter,
 			Limit:     limit,
+			Continue:  args.Continue,
 		},
 	}
 
@@ -524,6 +556,10 @@ type QueryActivitiesArgs struct {
 
 	// Limit is the maximum number of results to return.
 	Limit int `json:"limit,omitempty"`
+
+	// Continue is the cursor from a previous result. Keep the other arguments
+	// the same.
+	Continue string `json:"continue,omitempty"`
 }
 
 func (p *ToolProvider) handleQueryActivities(ctx context.Context, req *mcp.CallToolRequest, args QueryActivitiesArgs) (*mcp.CallToolResult, any, error) {
@@ -550,8 +586,9 @@ func (p *ToolProvider) handleQueryActivities(ctx context.Context, req *mcp.CallT
 				celEquals("spec.resource.kind", args.ResourceKind),
 				celEquals("spec.resource.apiGroup", args.APIGroup),
 			),
-			Search: args.Search,
-			Limit:  limit,
+			Search:   args.Search,
+			Limit:    limit,
+			Continue: args.Continue,
 		},
 	}
 
@@ -811,9 +848,10 @@ func (p *ToolProvider) handleFindFailedOperations(ctx context.Context, req *mcp.
 	}
 
 	output := map[string]any{
-		"count":        len(failures),
-		"byStatusCode": statusCodeCounts,
-		"failures":     failures,
+		"count":         len(failures),
+		"moreAvailable": result.Status.Continue != "",
+		"byStatusCode":  statusCodeCounts,
+		"failures":      failures,
 	}
 
 	return jsonResult(output)
@@ -894,7 +932,7 @@ func (p *ToolProvider) handleGetResourceHistory(ctx context.Context, req *mcp.Ca
 		},
 	}
 
-	result, err := c.ActivityQueries().Create(ctx, query, metav1.CreateOptions{})
+	result, err := collectActivities(ctx, c, query)
 	if err != nil {
 		return errorResult(fmt.Sprintf("Query failed: %v", err)), nil, nil
 	}
@@ -993,11 +1031,11 @@ func (p *ToolProvider) handleGetUserActivitySummary(ctx context.Context, req *mc
 			// Activities record system actors without their "system:" prefix
 			// (see internal/processor/classifier.go), so match that form.
 			Filter: celEquals("spec.actor.name", strings.TrimPrefix(args.Username, "system:")),
-			Limit:  1000, // Get more activities for summary
+			Limit:  summaryActivityLimit, // Get more activities for summary
 		},
 	}
 
-	result, err := c.ActivityQueries().Create(ctx, query, metav1.CreateOptions{})
+	result, err := collectActivities(ctx, c, query)
 	if err != nil {
 		return errorResult(fmt.Sprintf("Query failed: %v", err)), nil, nil
 	}
@@ -1099,11 +1137,11 @@ func (p *ToolProvider) handleGetActivityTimeline(ctx context.Context, req *mcp.C
 			StartTime: args.StartTime,
 			EndTime:   endTime,
 			Filter:    celEquals("spec.changeSource", args.ChangeSource),
-			Limit:     1000,
+			Limit:     summaryActivityLimit,
 		},
 	}
 
-	result, err := c.ActivityQueries().Create(ctx, query, metav1.CreateOptions{})
+	result, err := collectActivities(ctx, c, query)
 	if err != nil {
 		return errorResult(fmt.Sprintf("Query failed: %v", err)), nil, nil
 	}
@@ -1211,11 +1249,11 @@ func (p *ToolProvider) handleSummarizeRecentActivity(ctx context.Context, req *m
 			StartTime: args.StartTime,
 			EndTime:   endTime,
 			Filter:    celEquals("spec.changeSource", args.ChangeSource),
-			Limit:     1000,
+			Limit:     summaryActivityLimit,
 		},
 	}
 
-	result, err := c.ActivityQueries().Create(ctx, query, metav1.CreateOptions{})
+	result, err := collectActivities(ctx, c, query)
 	if err != nil {
 		return errorResult(fmt.Sprintf("Query failed: %v", err)), nil, nil
 	}
@@ -1310,11 +1348,11 @@ func (p *ToolProvider) handleCompareActivityPeriods(ctx context.Context, req *mc
 		Spec: v1alpha1.ActivityQuerySpec{
 			StartTime: args.BaselineStart,
 			EndTime:   args.BaselineEnd,
-			Limit:     1000,
+			Limit:     summaryActivityLimit,
 		},
 	}
 
-	baselineResult, err := c.ActivityQueries().Create(ctx, baselineQuery, metav1.CreateOptions{})
+	baselineResult, err := collectActivities(ctx, c, baselineQuery)
 	if err != nil {
 		return errorResult(fmt.Sprintf("Baseline query failed: %v", err)), nil, nil
 	}
@@ -1327,11 +1365,11 @@ func (p *ToolProvider) handleCompareActivityPeriods(ctx context.Context, req *mc
 		Spec: v1alpha1.ActivityQuerySpec{
 			StartTime: args.ComparisonStart,
 			EndTime:   args.ComparisonEnd,
-			Limit:     1000,
+			Limit:     summaryActivityLimit,
 		},
 	}
 
-	comparisonResult, err := c.ActivityQueries().Create(ctx, comparisonQuery, metav1.CreateOptions{})
+	comparisonResult, err := collectActivities(ctx, c, comparisonQuery)
 	if err != nil {
 		return errorResult(fmt.Sprintf("Comparison query failed: %v", err)), nil, nil
 	}
@@ -1593,6 +1631,10 @@ type QueryEventsArgs struct {
 
 	// Limit is the maximum number of results to return.
 	Limit int `json:"limit,omitempty"`
+
+	// Continue is the cursor from a previous result. Keep the other arguments
+	// the same.
+	Continue string `json:"continue,omitempty"`
 }
 
 func (p *ToolProvider) handleQueryEvents(ctx context.Context, req *mcp.CallToolRequest, args QueryEventsArgs) (*mcp.CallToolResult, any, error) {
@@ -1653,6 +1695,7 @@ func (p *ToolProvider) handleQueryEvents(ctx context.Context, req *mcp.CallToolR
 			Namespace:     args.Namespace,
 			FieldSelector: fieldSelector,
 			Limit:         limit,
+			Continue:      args.Continue,
 		},
 	}
 

@@ -290,7 +290,7 @@ func (r *Reindexer) processAuditLogs(ctx context.Context, opts Options, progress
 			return fmt.Errorf("failed to fetch audit log batch %d: %w", batchNum, err)
 		}
 
-		if len(batch) == 0 {
+		if len(batch) == 0 && nextCursor == "" {
 			klog.V(2).InfoS("No more audit logs to process")
 			break
 		}
@@ -394,7 +394,7 @@ func (r *Reindexer) processEvents(ctx context.Context, opts Options, progress *P
 			return fmt.Errorf("failed to fetch event batch %d: %w", batchNum, err)
 		}
 
-		if len(batch) == 0 {
+		if len(batch) == 0 && nextCursor == "" {
 			klog.V(2).InfoS("No more events to process")
 			break
 		}

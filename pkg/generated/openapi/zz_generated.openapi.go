@@ -1192,7 +1192,7 @@ func schema_pkg_apis_activity_v1alpha1_ActivityQuerySpec(ref common.ReferenceCal
 					},
 					"limit": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Limit sets the maximum number of results per page. Default: 100, Maximum: 1000.",
+							Description: "Limit sets the maximum number of results per page. Default: 100, Maximum: 1000. A page holds fewer results when they are large, so rely on status.continue, not the number of results, to tell whether there are more.",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
@@ -1730,7 +1730,7 @@ func schema_pkg_apis_activity_v1alpha1_AuditLogQuerySpec(ref common.ReferenceCal
 					},
 					"limit": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Limit sets the maximum number of results per page. Default: 100, Maximum: 1000.\n\nUse smaller values (10-50) for exploration, larger (500-1000) for data collection. Use continue to fetch additional pages.",
+							Description: "Limit sets the maximum number of results per page. Default: 100, Maximum: 1000. A page holds fewer results when they are large, so rely on status.continue, not the number of results, to tell whether there are more.\n\nUse smaller values (10-50) for exploration, larger (500-1000) for data collection. Use continue to fetch additional pages.",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
@@ -2094,7 +2094,7 @@ func schema_pkg_apis_activity_v1alpha1_EventQuerySpec(ref common.ReferenceCallba
 					},
 					"limit": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Limit sets the maximum number of results per page. Default: 100, Maximum: 1000.\n\nUse smaller values (10-50) for exploration, larger (500-1000) for data collection. Use continue to fetch additional pages.",
+							Description: "Limit sets the maximum number of results per page. Default: 100, Maximum: 1000. A page holds fewer results when they are large, so rely on status.continue, not the number of results, to tell whether there are more.\n\nUse smaller values (10-50) for exploration, larger (500-1000) for data collection. Use continue to fetch additional pages.",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},

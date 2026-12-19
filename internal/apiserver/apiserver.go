@@ -3,6 +3,7 @@ package apiserver
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -92,6 +93,10 @@ type ExtraConfig struct {
 	ClickHouseConfig storage.ClickHouseConfig
 	NATSConfig       watch.NATSConfig
 	EventsNATSConfig watch.NATSConfig
+
+	// Searches served at once, in total and for each user. Zero uses the default.
+	MaxConcurrentSearches        int
+	MaxConcurrentSearchesPerUser int
 }
 
 // Config combines generic and activity-specific configuration.
@@ -121,6 +126,12 @@ type CompletedConfig struct {
 
 // Complete validates and fills default values for the configuration.
 func (cfg *Config) Complete() CompletedConfig {
+	limiter := newSearchLimiter(cfg.ExtraConfig.MaxConcurrentSearches, cfg.ExtraConfig.MaxConcurrentSearchesPerUser)
+	buildHandlerChain := cfg.GenericConfig.BuildHandlerChainFunc
+	cfg.GenericConfig.BuildHandlerChainFunc = func(apiHandler http.Handler, c *genericapiserver.Config) http.Handler {
+		return buildHandlerChain(limiter.wrap(apiHandler), c)
+	}
+
 	c := completedConfig{
 		cfg.GenericConfig.Complete(),
 		&cfg.ExtraConfig,
@@ -198,17 +209,26 @@ func (c completedConfig) New() (*ActivityServer, error) {
 
 	// Create events backend using the same ClickHouse connection
 	eventsBackend := storage.NewClickHouseEventsBackend(clickhouseStorage.Conn(), storage.ClickHouseEventsConfig{
-		Database: clickhouseStorage.Config().Database,
+		Database:     clickhouseStorage.Config().Database,
+		MaxPageBytes: clickhouseStorage.Config().MaxPageBytes,
 	})
 
-	// Create EventQuery backend for PolicyPreview auto-fetch
 	eventQueryBackend := storage.NewClickHouseEventQueryBackend(clickhouseStorage.Conn(), storage.ClickHouseEventsConfig{
-		Database: clickhouseStorage.Config().Database,
+		Database:     clickhouseStorage.Config().Database,
+		MaxPageBytes: clickhouseStorage.Config().MaxPageBytes,
 	})
 
 	// PolicyPreview for testing policies without persisting
-	// Pass backends for auto-fetch functionality
-	v1alpha1Storage["policypreviews"] = preview.NewPolicyPreviewStorage(clickhouseStorage, eventQueryBackend)
+	// Pass backends for auto-fetch functionality. A preview can fetch both audit
+	// logs and events, and repeats each sample in its results, so it gets half a
+	// page of each.
+	sampleBytes := clickhouseStorage.Config().MaxPageBytes / 2
+	v1alpha1Storage["policypreviews"] = preview.NewPolicyPreviewStorage(
+		clickhouseStorage.WithMaxPageBytes(sampleBytes),
+		storage.NewClickHouseEventQueryBackend(clickhouseStorage.Conn(), storage.ClickHouseEventsConfig{
+			Database:     clickhouseStorage.Config().Database,
+			MaxPageBytes: sampleBytes,
+		}))
 
 	// Create NATS publisher for events if configured
 	// When configured, events will be published to NATS instead of written directly to ClickHouse
@@ -243,7 +263,6 @@ func (c completedConfig) New() (*ActivityServer, error) {
 	v1alpha1Storage["eventfacetqueries"] = eventfacet.NewEventFacetQueryStorage(eventsBackend)
 
 	// EventQuery for historical event queries up to 60 days (no 24-hour limit)
-	// Note: eventQueryBackend was created earlier for PolicyPreview auto-fetch
 	v1alpha1Storage["eventqueries"] = eventquery.NewEventQueryREST(eventQueryBackend)
 
 	apiGroupInfo.VersionedResourcesStorageMap["v1alpha1"] = v1alpha1Storage

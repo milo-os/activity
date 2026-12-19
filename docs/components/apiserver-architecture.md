@@ -165,15 +165,37 @@ sequenceDiagram
 The API uses cursor-based pagination for efficient, consistent results.
 
 **How it works:**
-- API fetches `limit + 1` events to detect if more results exist
-- Cursor encodes `(timestamp, auditID)` of the last event
-- Next page uses cursor in `spec.continueAfter`
-- Empty cursor (`""`) indicates end of results
+- A page ends at `limit` results or at `--max-page-bytes` of JSON, whichever
+  comes first
+- A single result larger than that is returned on a page of its own
+- The cursor holds the position of the last result
+- Next page uses cursor in `spec.continue`
+- Empty cursor (`""`) indicates end of results; a short page does not
 
 **Best practices:**
 - Complete pagination within 1 hour
 - Use identical parameters between pages
 - Don't persist cursors
+
+## Memory and Concurrency
+
+The server holds a page in memory while it decodes the results and writes the
+response, which takes several times the size of the page. Three flags bound
+this:
+
+| Flag | Default | Bounds |
+|------|---------|--------|
+| `--max-page-bytes` | 4194304 | JSON size of the results on a page |
+| `--max-concurrent-searches` | 6 | Searches served at once |
+| `--max-concurrent-searches-per-user` | 2 | Searches served at once for one user |
+
+With the defaults, six full pages at once peaked at about 310 MiB, so they suit
+a 512 MiB memory limit. Raise the limit before raising the flags.
+
+These limits cover audit log, activity and event queries, policy previews, and
+lists of activities and events. A search waits up to 10 seconds for its turn,
+then gets a `429 Too Many Requests` response with a `Retry-After` header.
+Kubernetes clients retry these on their own.
 
 ## External References
 - [Kubernetes API Conventions][api-conventions]

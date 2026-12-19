@@ -52,7 +52,26 @@ type NATSSubscription interface {
 
 // ClickHouseEventsConfig configures the ClickHouse events storage.
 type ClickHouseEventsConfig struct {
-	Database string
+	Database     string
+	MaxPageBytes int64 // Maximum encoded size of a page; DefaultMaxPageBytes if unset
+}
+
+const (
+	eventListDefaultLimit = int64(500)
+	eventListMaxLimit     = int64(1000)
+)
+
+// eventListToken identifies the last event of a page by its insertion time and
+// UID. Events inserted together share a time, so the time alone would skip the
+// rest of them.
+func eventListToken(insertedAt int64, uid string) string {
+	return strconv.FormatInt(insertedAt, 10) + "/" + uid
+}
+
+func parseEventListToken(token string) (insertedAt int64, uid string, err error) {
+	nanos, uid, _ := strings.Cut(token, "/")
+	insertedAt, err = strconv.ParseInt(nanos, 10, 64)
+	return insertedAt, uid, err
 }
 
 // NewClickHouseEventsBackend creates a new ClickHouse-backed events storage.
@@ -281,36 +300,32 @@ func (b *ClickHouseEventsBackend) List(ctx context.Context, namespace string, op
 		args = append(args, fieldArgs...)
 	}
 
-	// Continue token for pagination
-	// The continue token is the ResourceVersion (inserted_at in nanoseconds) of the last item from the previous page
 	if opts.Continue != "" {
-		rv, err := strconv.ParseInt(opts.Continue, 10, 64)
-		if err == nil {
-			// For pagination, get events with inserted_at less than the continue token
-			// We order by inserted_at DESC for consistent pagination
-			rvTime := time.Unix(0, rv)
-			conditions = append(conditions, "inserted_at < ?")
-			args = append(args, rvTime)
+		insertedAt, uid, err := parseEventListToken(opts.Continue)
+		if err != nil {
+			return nil, errors.NewBadRequest("the continue token is invalid. Remove the continue parameter to start a new list")
 		}
+		// Bound as a time, the token would lose everything below a second.
+		const last = "fromUnixTimestamp64Nano(toInt64(?))"
+		conditions = append(conditions, fmt.Sprintf("(inserted_at < %s OR (inserted_at = %s AND uid < ?))", last, last))
+		args = append(args, insertedAt, insertedAt, uid)
 	}
 
-	// Build WHERE clause
-	whereClause := ""
-	if len(conditions) > 0 {
-		whereClause = "WHERE " + strings.Join(conditions, " AND ")
-	}
-
-	// Determine limit
-	limit := int64(500) // default
+	limit := eventListDefaultLimit
 	if opts.Limit > 0 {
-		limit = opts.Limit
+		limit = min(opts.Limit, eventListMaxLimit)
 	}
 
-	// Order by inserted_at DESC for consistent pagination with continue token
 	// inserted_at is the ResourceVersion, so this maintains chronological order
-	query := fmt.Sprintf(
-		"SELECT event_json, inserted_at FROM %s.%s %s ORDER BY inserted_at DESC LIMIT %d",
-		b.config.Database, "k8s_events", whereClause, limit+1)
+	query := pageQuery{
+		from:       b.config.Database + ".k8s_events",
+		json:       "event_json",
+		conditions: conditions,
+		keys:       []string{"inserted_at", "uid"},
+		returns:    []string{"toUnixTimestamp64Nano(page_key1)", "page_key2"},
+		limit:      int32(limit),
+		maxBytes:   b.config.MaxPageBytes,
+	}.sql()
 
 	klog.V(4).InfoS("Executing events list query",
 		"query", query,
@@ -327,14 +342,20 @@ func (b *ClickHouseEventsBackend) List(ctx context.Context, namespace string, op
 	defer rows.Close()
 
 	var events []eventsv1.Event
-	var lastRV string
+	var lastRV, lastToken string
+	page := newPageLimiter(int32(limit), b.config.MaxPageBytes)
 	for rows.Next() {
-		var eventJSON string
-		var insertedAt time.Time
-		if err := rows.Scan(&eventJSON, &insertedAt); err != nil {
+		var eventJSON, uid string
+		var sent bool
+		var insertedAt int64
+		if err := rows.Scan(&eventJSON, &sent, &insertedAt, &uid); err != nil {
 			span.RecordError(err)
 			return nil, fmt.Errorf("failed to scan event: %w", err)
 		}
+		if !page.admit(eventJSON, sent) {
+			break
+		}
+		lastToken = eventListToken(insertedAt, uid)
 
 		var event eventsv1.Event
 		if err := json.Unmarshal([]byte(eventJSON), &event); err != nil {
@@ -342,7 +363,7 @@ func (b *ClickHouseEventsBackend) List(ctx context.Context, namespace string, op
 			continue
 		}
 
-		event.ResourceVersion = strconv.FormatInt(insertedAt.UnixNano(), 10)
+		event.ResourceVersion = strconv.FormatInt(insertedAt, 10)
 		lastRV = event.ResourceVersion
 		events = append(events, event)
 	}
@@ -352,14 +373,11 @@ func (b *ClickHouseEventsBackend) List(ctx context.Context, namespace string, op
 		return nil, fmt.Errorf("error iterating events: %w", err)
 	}
 
-	// Check for more results
 	var continueToken string
-	if int64(len(events)) > limit {
-		events = events[:limit]
-		if len(events) > 0 {
-			continueToken = events[len(events)-1].ResourceVersion
-		}
+	if page.more {
+		continueToken = lastToken
 	}
+	page.observe("event_list")
 
 	result := &eventsv1.EventList{
 		TypeMeta: metav1.TypeMeta{

@@ -111,6 +111,8 @@ type AuditLogQuerySpec struct {
 
 	// Limit sets the maximum number of results per page.
 	// Default: 100, Maximum: 1000.
+	// A page holds fewer results when they are large, so rely on status.continue,
+	// not the number of results, to tell whether there are more.
 	//
 	// Use smaller values (10-50) for exploration, larger (500-1000) for data collection.
 	// Use continue to fetch additional pages.

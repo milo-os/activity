@@ -141,6 +141,11 @@ type ActivityServerOptions struct {
 
 	MaxQueryWindow time.Duration // Maximum time range allowed for queries
 	MaxPageSize    int32         // Maximum number of results per page
+	MaxPageBytes   int64         // Maximum encoded size of the results on a page
+
+	// Searches served at once, in total and for each user
+	MaxConcurrentSearches        int
+	MaxConcurrentSearchesPerUser int
 
 	// NATS configuration for activities watch
 	ActivitiesNATSURL           string
@@ -175,6 +180,10 @@ func NewActivityServerOptions() *ActivityServerOptions {
 		ClickHousePassword: "",
 		MaxQueryWindow:     30 * 24 * time.Hour,
 		MaxPageSize:        1000,
+		MaxPageBytes:       storage.DefaultMaxPageBytes,
+
+		MaxConcurrentSearches:        activityapiserver.DefaultMaxConcurrentSearches,
+		MaxConcurrentSearchesPerUser: activityapiserver.DefaultMaxConcurrentSearchesPerUser,
 	}
 
 	// Disable admission plugins since this server doesn't mutate or validate resources.
@@ -208,6 +217,13 @@ func (o *ActivityServerOptions) AddFlags(fs *pflag.FlagSet) {
 		"Maximum time range for a single query (e.g., 720h for 30 days)")
 	fs.Int32Var(&o.MaxPageSize, "max-page-size", o.MaxPageSize,
 		"Maximum results returned per page")
+	fs.Int64Var(&o.MaxPageBytes, "max-page-bytes", o.MaxPageBytes,
+		"Maximum JSON size of the results on a page. A page that reaches it ends early with a continue cursor. "+
+			"A single larger result is returned on a page of its own.")
+	fs.IntVar(&o.MaxConcurrentSearches, "max-concurrent-searches", o.MaxConcurrentSearches,
+		"Maximum searches served at once. Each can use several times --max-page-bytes of memory.")
+	fs.IntVar(&o.MaxConcurrentSearchesPerUser, "max-concurrent-searches-per-user", o.MaxConcurrentSearchesPerUser,
+		"Maximum searches served at once for one user. Keep it below --max-concurrent-searches so one user can't block the others.")
 
 	// Activities NATS watch configuration
 	fs.StringVar(&o.ActivitiesNATSURL, "activities-nats-url", o.ActivitiesNATSURL,
@@ -255,6 +271,13 @@ func (o *ActivityServerOptions) Validate() error {
 	}
 	if o.ClickHouseDatabase == "" {
 		errors = append(errors, fmt.Errorf("--clickhouse-database is required"))
+	}
+
+	if o.MaxPageBytes <= 0 {
+		errors = append(errors, fmt.Errorf("--max-page-bytes must be positive"))
+	}
+	if o.MaxConcurrentSearches <= 0 || o.MaxConcurrentSearchesPerUser <= 0 {
+		errors = append(errors, fmt.Errorf("--max-concurrent-searches and --max-concurrent-searches-per-user must be positive"))
 	}
 
 	if len(errors) > 0 {
@@ -347,7 +370,10 @@ func (o *ActivityServerOptions) Config() (*activityapiserver.Config, error) {
 				TLSCAFile:      o.ClickHouseTLSCAFile,
 				MaxQueryWindow: o.MaxQueryWindow,
 				MaxPageSize:    o.MaxPageSize,
+				MaxPageBytes:   o.MaxPageBytes,
 			},
+			MaxConcurrentSearches:        o.MaxConcurrentSearches,
+			MaxConcurrentSearchesPerUser: o.MaxConcurrentSearchesPerUser,
 			NATSConfig: watch.NATSConfig{
 				URL:           o.ActivitiesNATSURL,
 				StreamName:    o.ActivitiesNATSStream,

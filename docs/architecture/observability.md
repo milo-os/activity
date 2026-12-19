@@ -20,6 +20,9 @@ The API server exports metrics at the `/metrics` endpoint (port 8080):
 | `activity_cel_filter_parse_duration_seconds` | Histogram | CEL filter compilation time |
 | `activity_cel_filter_errors_total` | Counter | CEL compilation errors by type |
 | `activity_auditlog_queries_by_scope_total` | Counter | Queries by scope type |
+| `activity_query_short_pages_total` | Counter | Pages that held fewer results than requested because of their size |
+| `activity_searches_in_flight` | Gauge | Searches being served |
+| `activity_searches_rejected_total` | Counter | Searches refused because the `user` or `server` limit was reached |
 | `activity_auditlog_query_lookback_duration_seconds` | Histogram | How far back queries look |
 | `activity_auditlog_query_time_range_seconds` | Histogram | Query time range duration |
 

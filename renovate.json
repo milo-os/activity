@@ -4,12 +4,31 @@
     "config:recommended",
     "github>milo-os/.github:renovate-config"
   ],
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/^config/components/clickhouse-database/clickhouse-installation\\.yaml$/",
+      "/^config/components/clickhouse-standalone/clickhouse-installation\\.yaml$/",
+      "/^config/components/clickhouse-migrations/job\\.yaml$/"
+    ]
+  },
   "packageRules": [
     {
       "matchPackageNames": [
         "chokidar"
       ],
       "allowedVersions": "<4.0.2 || >=5.0.0"
+    },
+    {
+      "description": "The database and its migration job must run the same ClickHouse version, so their pins move in one pull request that a person merges",
+      "matchManagers": [
+        "kubernetes"
+      ],
+      "matchPackageNames": [
+        "clickhouse/clickhouse-server"
+      ],
+      "groupName": "clickhouse-server manifests",
+      "groupSlug": "clickhouse-server-manifests",
+      "automerge": false
     }
   ]
 }

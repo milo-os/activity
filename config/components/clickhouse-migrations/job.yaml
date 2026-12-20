@@ -18,7 +18,7 @@ spec:
       restartPolicy: OnFailure
       containers:
       - name: migrate
-        image: clickhouse/clickhouse-server:latest
+        image: clickhouse/clickhouse-server:26.1-alpine
         command: ["/bin/bash", "/scripts/migrate.sh"]
         env:
         # Target the first replica (0-0) specifically to avoid concurrent migrations

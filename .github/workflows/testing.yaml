@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       clickhouse:
-        image: clickhouse/clickhouse-server:26.10.40.7-alpine
+        image: clickhouse/clickhouse-server:26.12.6.9-alpine
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:

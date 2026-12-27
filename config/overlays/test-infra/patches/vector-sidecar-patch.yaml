@@ -9,8 +9,6 @@ spec:
     env:
       - name: CLUSTER_NAME
         value: "test-infra"
-      - name: VECTOR_LOG
-        value: "info"
       - name: VECTOR_LOG_FORMAT
         value: "json"
 

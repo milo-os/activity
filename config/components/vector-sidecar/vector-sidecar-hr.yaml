@@ -20,6 +20,7 @@ spec:
 
   values:
     role: Agent
+    logLevel: "info"
     daemonset:
       enabled: true
 
@@ -147,8 +148,6 @@ spec:
     env:
       - name: CLUSTER_NAME
         value: "default"
-      - name: VECTOR_LOG
-        value: "info"
       - name: VECTOR_LOG_FORMAT
         value: "json"
 

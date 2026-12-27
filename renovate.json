@@ -29,6 +29,19 @@
       "groupName": "clickhouse-server manifests",
       "groupSlug": "clickhouse-server-manifests",
       "automerge": false
+    },
+    {
+      "description": "The paging tests must run the ClickHouse release line that staging and production run, which is 26.10. Raise this only after both have moved to a newer line",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchFileNames": [
+        ".github/workflows/testing.yaml"
+      ],
+      "matchPackageNames": [
+        "clickhouse/clickhouse-server"
+      ],
+      "allowedVersions": "/^26\\.10\\./"
     }
   ]
 }

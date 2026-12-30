@@ -37,6 +37,7 @@ func writeFor(id, verb, name string, at time.Time, response string) *auditv1.Eve
 }
 
 func TestObjectCache(t *testing.T) {
+	listFields(t, workloadRef, "spec.a")
 	t0 := time.Unix(1700000000, 0)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
 
@@ -253,6 +254,37 @@ activity_processor_change_cache_objects 1
 
 // TestObjectCacheConcurrent exercises Observe, lookups and eviction from many
 // goroutines; run with -race.
+// TestObjectCacheHiddenValuesGrow checks an object under the size limit is
+// still compared when digesting its short hidden values takes it over.
+func TestObjectCacheHiddenValuesGrow(t *testing.T) {
+	t0 := time.Unix(1700000000, 0)
+	object := func(rv string, ttl int) string {
+		records := make([]string, 800)
+		for i := range records {
+			records[i] = fmt.Sprintf(`{"name":"h%03d","ttl":300,"a":{"content":"10.0.%d.%d"}}`, i, i/256, i%256)
+		}
+		records[0] = fmt.Sprintf(`{"name":"h000","ttl":%d,"a":{"content":"10.0.0.0"}}`, ttl)
+		return fmt.Sprintf(`{"metadata":{"name":"flurry-web","uid":"u1","resourceVersion":%q},"spec":{"recordType":"A","records":[%s]}}`, rv, strings.Join(records, ","))
+	}
+	event := func(id, verb, request, response string) *auditv1.Event {
+		ev := auditFixture(id, verb, t0, request, response)
+		ev.ObjectRef.APIGroup, ev.ObjectRef.Resource = "dns.networking.miloapis.com", "dnsrecordsets"
+		return ev
+	}
+	create := event("c", "create", "", object("1", 300))
+	b := NewAuditBodies(create)
+	if _, content, _ := b.projection(); b.responseSize() > DefaultObjectCacheMaxObjectBytes || len(content) <= DefaultObjectCacheMaxObjectBytes {
+		t.Fatalf("fixture is %d bytes, %d projected: does not cross the limit", b.responseSize(), len(content))
+	}
+	c := NewObjectCache(10)
+	c.Observe(create)
+	got, source := ComputeAuditChanges(event("u", "update", `{"metadata":{"resourceVersion":"1"}}`, object("2", 600)), c)
+	if source != ChangeSourceCache {
+		t.Fatalf("source = %q", source)
+	}
+	assertChanges(t, got, []ch{{Field: "spec.records[h000].ttl", Old: "300", New: "600"}})
+}
+
 func TestObjectCacheConcurrent(t *testing.T) {
 	t0 := time.Unix(1700000000, 0)
 	c := NewObjectCacheWithOptions(ObjectCacheOptions{MaxEntries: 20, MaxBytes: 8 << 10})

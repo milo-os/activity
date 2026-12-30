@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	auditv1 "k8s.io/apiserver/pkg/apis/audit/v1"
+
 	"go.miloapis.com/activity/pkg/apis/activity/v1alpha1"
 )
 
@@ -61,7 +63,7 @@ type differ struct {
 	changeSink
 }
 
-func newDiffer(secret bool) *differ { return &differ{changeSink{walk: newWalk(secret)}} }
+func newDiffer(ref *auditv1.ObjectReference) *differ { return &differ{changeSink{walk: newWalk(ref)}} }
 
 func (d *differ) diff(path fieldPath, a, b any, depth int) {
 	if !d.walk.spend(1) {
@@ -141,6 +143,7 @@ func (d *differ) diffLists(path fieldPath, a, b []any, depth int) {
 
 // namedItems indexes two lists by their items' name field when every item of
 // both is an object with a non-empty string name that is unique in its list.
+// Names that may not appear in a path are matched by their digest.
 func namedItems(a, b []any) (map[string]any, map[string]any, bool) {
 	if len(a) == 0 && len(b) == 0 {
 		return nil, nil, false
@@ -164,8 +167,8 @@ func indexByName(list []any) (map[string]any, bool) {
 			return nil, false
 		}
 		name, ok := m["name"].(string)
-		if !ok || name == "" || isMarker(name) {
-			return nil, false // digested names would show in paths
+		if !ok || name == "" || (isMarker(name) && !isNameMarker(name)) {
+			return nil, false // other digests stand for a name that is no string
 		}
 		if _, dup := out[name]; dup {
 			return nil, false
@@ -191,17 +194,20 @@ func unionKeys(a, b map[string]any) []string {
 
 // renderValue renders a value for a change: absent values as empty, objects
 // and arrays as a summary of their keys or item names, scalars as plain text
-// (strings unquoted, numbers and booleans as JSON) when they may be shown in
-// clear (see shownInClear), and every other value as hiddenValue.
+// (strings unquoted, numbers and booleans as JSON) when they may be shown
+// (see pathState.shows), and every other value as hiddenValue.
 func renderValue(w *walk, path fieldPath, v any) string {
-	st := stateOf(path, w.secret)
+	st := w.stateOf(path)
 	switch v.(type) {
 	case nil:
 		return ""
 	case map[string]any, []any:
-		return summarize(v, st.credentialBelow)
+		if digestedWhole(st, v) {
+			return hiddenValue // the cache has no summary to show either
+		}
+		return summarize(v, st)
 	}
-	if !shownInClear(len(path) > 0 && st.self, v) {
+	if !st.shows(v) {
 		if v == "" {
 			return ""
 		}

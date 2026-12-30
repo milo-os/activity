@@ -11,17 +11,20 @@ import (
 	"unicode"
 )
 
-// Values are shown by allow-list: a value appears in a change only when it is
-// a number, a boolean, null, or a short, single-line string with a safe shape
-// (an identifier or enum, DNS name, IP or CIDR, duration or quantity,
-// container image, or a path or URL without credentials or query), and its
-// path is not one whose values are always hidden. Every other value is shown
-// as hiddenValue, so a change is still visible without its content. Objects
-// and arrays added or removed whole show only their key or item names.
+// Three checks must all pass before a value is shown. First, its field is
+// listed for the object's kind (see safeFields). Second, its position is not
+// one that is always hidden (see pathState): Secrets, data, annotations, env,
+// command, args, and keys that name credentials. Third, the value itself is a
+// number, a boolean, null, or a short, single-line string with a safe shape:
+// an identifier or enum, DNS name, IP or CIDR, duration or quantity,
+// container image, or a path or URL without credentials or query.
 //
-// Positions are decided by pathState: some are always hidden (Secrets, data,
-// annotations, env, command, args), and a key denylist hides values under
-// keys that name credentials even when they look harmless.
+// Every other value is shown as hiddenValue, so a change is still visible
+// without its content. An object added or removed whole shows only its keys,
+// and an array its length, or its items' names when those pass the same three
+// checks. The last two checks guard against a field listed
+// by mistake; neither can tell a word-like secret from a name, so they are
+// never enough on their own.
 
 const (
 	// hiddenValue stands in for a value that is not shown.
@@ -33,12 +36,6 @@ const (
 	// maxShownNumberBytes is the longest number shown.
 	maxShownNumberBytes = 15
 )
-
-// shownInClear reports whether a scalar value may be shown (and cached) as
-// it is: its position is not hidden (see pathState) and its shape is safe.
-func shownInClear(hidden bool, v any) bool {
-	return !hidden && safeScalar(v)
-}
 
 // safeScalar reports whether a scalar has a shape that is safe to show.
 func safeScalar(v any) bool {
@@ -283,16 +280,17 @@ func vowelRatio(w string) float64 {
 }
 
 // summarize renders an object or array added or removed whole without its
-// values: an object's keys ({image, name, ports}), a named list's item names
-// ([web, sidecar]), or a list's length ([3 items]). Keys and names that are
-// not safe to show read [redacted], as do item names and data-like keys
-// when the value sits under a key naming credentials (credential).
-func summarize(v any, credential bool) string {
+// values: an object's keys ({image, name, ports}), or a list's length
+// ([3 items]). An item's name is a value too, so a list shows its items' names
+// ([web, sidecar]) only when their name field is listed and not hidden. Keys
+// and names that are not safe to show read [redacted], as do data-like keys
+// under a key naming credentials. st is the state of v's position.
+func summarize(v any, st pathState) string {
 	switch t := v.(type) {
 	case map[string]any:
 		keys := make([]string, 0, len(t))
 		for k := range t {
-			if credential && !fieldLikeKey(k) {
+			if st.credentialBelow && !fieldLikeKey(k) {
 				keys = append(keys, redactedSegment)
 				continue
 			}
@@ -304,22 +302,7 @@ func summarize(v any, credential bool) string {
 		if len(t) == 0 {
 			return "[]"
 		}
-		names := make([]string, 0, len(t))
-		for _, item := range t {
-			m, ok := item.(map[string]any)
-			if !ok {
-				break
-			}
-			name, ok := m["name"].(string)
-			if !ok || name == "" {
-				break
-			}
-			if credential {
-				name = redactedSegment
-			}
-			names = append(names, shownKey(name))
-		}
-		if len(names) == len(t) {
+		if names, ok := shownItemNames(t, st.itemNameState()); ok {
 			return truncate("["+strings.Join(names, ", ")+"]", maxStructuredValueBytes)
 		}
 		if len(t) == 1 {
@@ -328,6 +311,27 @@ func summarize(v any, credential bool) string {
 		return fmt.Sprintf("[%d items]", len(t))
 	}
 	return hiddenValue
+}
+
+// shownItemNames returns the names of a list's items, each as shown, when the
+// name field (at nameSt) may be shown and every item has a name.
+func shownItemNames(list []any, nameSt pathState) ([]string, bool) {
+	if !nameSt.shows("") {
+		return nil, false
+	}
+	names := make([]string, 0, len(list))
+	for _, item := range list {
+		m, _ := item.(map[string]any)
+		name, _ := m["name"].(string)
+		if name == "" || (isMarker(name) && !isNameMarker(name)) {
+			return nil, false
+		}
+		if !nameSt.shows(name) {
+			name = redactedSegment
+		}
+		names = append(names, shownKey(name))
+	}
+	return names, true
 }
 
 func shownKey(k string) string {

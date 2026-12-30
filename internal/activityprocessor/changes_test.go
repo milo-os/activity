@@ -166,7 +166,7 @@ func TestProcessMessageRecordsChanges(t *testing.T) {
 	if got := js.activities[2].Spec.Changes; !reflect.DeepEqual(got, wantPatch) {
 		t.Errorf("patch changes = %+v, want %+v", got, wantPatch)
 	}
-	wantPatch2 := []v1alpha1.ActivityChange{{Field: "metadata.labels.tier", Old: "front", New: "back"}}
+	wantPatch2 := []v1alpha1.ActivityChange{{Field: "metadata.labels.tier", Old: "[hidden]", New: "[hidden]"}}
 	if got := js.activities[3].Spec.Changes; !reflect.DeepEqual(got, wantPatch2) {
 		t.Errorf("second patch changes = %+v, want %+v", got, wantPatch2)
 	}

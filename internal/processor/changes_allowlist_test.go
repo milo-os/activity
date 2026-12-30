@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	auditv1 "k8s.io/apiserver/pkg/apis/audit/v1"
 )
 
 func TestSafeString(t *testing.T) {
@@ -93,6 +95,7 @@ func TestAllowListHidesRealisticCredentials(t *testing.T) {
 			md["name"], md["uid"] = "flurry-web", "u1"
 			body["metadata"] = md
 			ev := auditFixture("p", "patch", time.Unix(1700000000, 0), tc.patch, compactJSON(body))
+			listBodies(t, ev)
 			got, source := ComputeAuditChanges(ev, nil)
 			if source != ChangeSourceRequest || len(got) == 0 {
 				t.Fatalf("got %d changes from %q", len(got), source)
@@ -128,7 +131,7 @@ func TestTypicalChanges(t *testing.T) {
 			`[{"op":"add","path":"/spec/template/spec/runtime/sandbox/containers/0/env","value":[{"name":"GREETING","value":"hello there"}]}]`,
 			workload("3", 2, greeting))
 		got, _ := ComputeAuditChanges(ev, nil)
-		assertChanges(t, got, []ch{{Field: "spec.template.spec.runtime.sandbox.containers[0].env", New: "[GREETING]"}})
+		assertChanges(t, got, []ch{{Field: "spec.template.spec.runtime.sandbox.containers[0].env", New: "[1 item]"}})
 	})
 
 	t.Run("workload update with precondition", func(t *testing.T) {
@@ -141,7 +144,7 @@ func TestTypicalChanges(t *testing.T) {
 		}
 		assertChanges(t, got, []ch{
 			{Field: "spec.placements[default].scaleSettings.minReplicas", Old: "1", New: "2"},
-			{Field: "spec.template.spec.runtime.sandbox.containers[web].env", New: "[GREETING]"},
+			{Field: "spec.template.spec.runtime.sandbox.containers[web].env", New: "[1 item]"},
 		})
 	})
 
@@ -150,19 +153,29 @@ func TestTypicalChanges(t *testing.T) {
 		proxy := func(rv, endpoint string) string {
 			return fmt.Sprintf(`{"metadata":{"name":"flurry-web","uid":"u2","resourceVersion":%q},"spec":{"rules":[{"backends":[{"endpoint":%q}]}]}}`, rv, endpoint)
 		}
-		c.Observe(auditFixture("c", "create", at(0), "", proxy("1", "https://example.com")))
-		got, _ := ComputeAuditChanges(auditFixture("u", "update", at(1), `{"metadata":{"resourceVersion":"1"}}`, proxy("2", "https://example.org")), c)
+		proxyRef := func(ev *auditv1.Event) *auditv1.Event {
+			ev.ObjectRef.APIGroup, ev.ObjectRef.Resource = "networking.datumapis.com", "httpproxies"
+			return ev
+		}
+		c.Observe(proxyRef(auditFixture("c", "create", at(0), "", proxy("1", "https://example.com"))))
+		got, _ := ComputeAuditChanges(proxyRef(auditFixture("u", "update", at(1), `{"metadata":{"resourceVersion":"1"}}`, proxy("2", "https://example.org"))), c)
 		assertChanges(t, got, []ch{{Field: "spec.rules[0].backends[0].endpoint", Old: "https://example.com", New: "https://example.org"}})
 	})
 
-	t.Run("DNS A record content", func(t *testing.T) {
+	t.Run("DNS record TTL is shown, its content is not", func(t *testing.T) {
 		c := NewObjectCache(10)
-		rrset := func(rv, content string) string {
-			return fmt.Sprintf(`{"metadata":{"name":"flurry-web","uid":"u3","resourceVersion":%q},"spec":{"recordType":"A","records":[{"name":"www","a":{"content":%q},"ttl":300}]}}`, rv, content)
+		rrset := func(rv, content string, ttl int) *auditv1.Event {
+			ev := auditFixture("e"+rv, "update", at(0), `{"metadata":{"resourceVersion":"1"}}`,
+				fmt.Sprintf(`{"metadata":{"name":"flurry-web","uid":"u3","resourceVersion":%q},"spec":{"recordType":"A","records":[{"name":"www","a":{"content":%q},"ttl":%d}]}}`, rv, content, ttl))
+			ev.ObjectRef.APIGroup, ev.ObjectRef.Resource = "dns.networking.miloapis.com", "dnsrecordsets"
+			return ev
 		}
-		c.Observe(auditFixture("c", "create", at(0), "", rrset("1", "192.0.2.10")))
-		got, _ := ComputeAuditChanges(auditFixture("u", "update", at(1), `{"metadata":{"resourceVersion":"1"}}`, rrset("2", "192.0.2.20")), c)
-		assertChanges(t, got, []ch{{Field: "spec.records[www].a.content", Old: "192.0.2.10", New: "192.0.2.20"}})
+		c.Observe(rrset("1", "192.0.2.10", 300))
+		got, _ := ComputeAuditChanges(rrset("2", "192.0.2.20", 600), c)
+		assertChanges(t, got, []ch{
+			{Field: "spec.records[www].a.content", Old: "[hidden]", New: "[hidden]"},
+			{Field: "spec.records[www].ttl", Old: "300", New: "600"},
+		})
 	})
 }
 
@@ -173,7 +186,9 @@ func TestCacheHoldsOnlyShownValues(t *testing.T) {
 		return `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"flurry-web","uid":"u1","resourceVersion":"` + rv + `"},
 			"data":{"storage":"` + conn + `"},"spec":{"mirrors":[{"https://bob:hunter2@reg.io":{"insecure":true}}],"note":"correct horse battery","replicas":3}}`
 	}
-	c.Observe(auditFixture("c0", "create", t0, "", mk("1", "AccountName=a;AccountKey=OLDKEYOLDKEY==")))
+	create := auditFixture("c0", "create", t0, "", mk("1", "AccountName=a;AccountKey=OLDKEYOLDKEY=="))
+	listBodies(t, create)
+	c.Observe(create)
 	c.mu.Lock()
 	for _, el := range c.items {
 		for _, v := range el.Value.(*cachedObject).versions {
@@ -194,6 +209,7 @@ func TestCacheHoldsOnlyShownValues(t *testing.T) {
 }
 
 func TestObjectCacheRevisionsAndDryRun(t *testing.T) {
+	listFields(t, workloadRef, "spec.a")
 	t0 := time.Unix(1700000000, 0)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
 	obj := func(rv string, a int) string {
@@ -239,7 +255,7 @@ func TestObjectCacheRevisionsAndDryRun(t *testing.T) {
 		for i := 0; i <= maxWalkNodes; i++ {
 			big[fmt.Sprintf("k%d", i)] = 1
 		}
-		w := newWalk(false)
+		w := newWalk(workloadRef)
 		if out := projectWith(w, big); out == nil || !w.exhausted() {
 			t.Errorf("out = %v, exhausted = %v", out == nil, w.exhausted())
 		}

@@ -9,7 +9,8 @@ import (
 // leading to it, computed one segment at a time so a walk decides each node
 // in time proportional to its own key, however deep it is.
 //
-// Values are hidden (never shown, never cached in clear) when:
+// Values are shown only when their field is listed in safeFields. Even then
+// they are hidden (never shown, never cached in clear) when:
 //   - they are in a Secret, except type, immutable, labels and annotations;
 //   - they are under data, binaryData or stringData, annotations, command or
 //     args, or under env (an env item's name stays visible);
@@ -30,6 +31,13 @@ import (
 type pathState struct {
 	secret bool
 	depth  int
+
+	// fields is this position in the kind's safe fields; nil when nothing at
+	// or below it is listed.
+	fields *fieldNode
+	// listItem: this node is an item of a list. itemName: it is the name
+	// field of one.
+	listItem, itemName bool
 
 	// self: a scalar here is hidden. below: everything under here is.
 	self, below bool
@@ -62,7 +70,30 @@ type namedStep struct {
 	headers bool
 }
 
-func newPathState(secret bool) pathState { return pathState{secret: secret, envAt: -1} }
+// shows reports whether a scalar here may be shown, and cached, as it is: its
+// field is listed, its position is not hidden, and its shape is safe.
+func (p pathState) shows(v any) bool {
+	return p.fields != nil && p.fields.listed && !p.self && safeScalar(v)
+}
+
+// pathName returns what identifies a list item in paths, given the name its
+// name field (at p) holds: the name itself when it may be shown or appear in
+// a path ([web]), else its digest, which matches the item to itself but
+// renders as [redacted]. The cache and the request agree on it. It says
+// nothing about showing the name as a value: that takes a listed field, like
+// any other.
+func (p pathState) pathName(name string) string {
+	if p.shows(name) || (!p.self && safeString(name) && safeKey(name)) {
+		return name
+	}
+	return nameDigest(name)
+}
+
+// itemNameState returns the state of the name field of a list's items (p is
+// the list's position). It is the same for every item.
+func (p pathState) itemNameState() pathState {
+	return p.child(indexSeg(0)).child(keySeg("name"))
+}
 
 // maxPathKeyBytes bounds the key bytes on a path walked node by node; deeper
 // subtrees are digested whole.
@@ -84,6 +115,9 @@ func (p pathState) child(seg pathSeg) pathState {
 	c.credentialRef = false
 	c.metadataRoot = false
 	c.keyBytes += len(seg.key)
+	c.fields = p.fields.child(seg)
+	c.listItem = seg.kind != segKey
+	c.itemName = p.listItem && seg.kind == segKey && seg.key == "name"
 
 	var st namedStep
 	switch {
@@ -180,18 +214,12 @@ var fieldLikeKeyRE = regexp.MustCompile(`^[a-z][A-Za-z]{0,31}$|^[a-z]+(?:_[a-z]+
 func fieldLikeKey(k string) bool { return len(k) <= 32 && fieldLikeKeyRE.MatchString(k) }
 
 // stateOf folds a whole path into its state.
-func stateOf(path fieldPath, secret bool) pathState {
-	st := newPathState(secret)
+func (w *walk) stateOf(path fieldPath) pathState {
+	st := w.root()
 	for _, seg := range path {
 		st = st.child(seg)
 	}
 	return st
-}
-
-// hiddenPath reports whether a scalar at path is never shown, whatever it
-// looks like.
-func hiddenPath(path fieldPath, secret bool) bool {
-	return len(path) > 0 && stateOf(path, secret).self
 }
 
 // namesCredential reports whether a reference key refers to a credential:

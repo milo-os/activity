@@ -75,7 +75,9 @@ func TestSensitiveKeyDenylist(t *testing.T) {
 	for _, patch := range hidden {
 		body := decodeJSON([]byte(patch)).(map[string]any)
 		body["metadata"] = map[string]any{"name": "flurry-web", "uid": "u1"}
-		got, _ := ComputeAuditChanges(auditFixture("p", "patch", t0, patch, compactJSON(body)), nil)
+		ev := auditFixture("p", "patch", t0, patch, compactJSON(body))
+		listBodies(t, ev)
+		got, _ := ComputeAuditChanges(ev, nil)
 		if len(got) == 0 {
 			t.Errorf("%s: no changes", patch)
 			continue
@@ -88,7 +90,9 @@ func TestSensitiveKeyDenylist(t *testing.T) {
 	}
 	// Reference fields of a credential reference stay visible.
 	patch := `{"spec":{"passwordRef":{"name":"db","key":"password"}}}`
-	got, _ := ComputeAuditChanges(auditFixture("p", "patch", t0, patch, `{"metadata":{"name":"flurry-web","uid":"u1"},"spec":{"passwordRef":{"name":"db","key":"password"}}}`), nil)
+	ev := auditFixture("p", "patch", t0, patch, `{"metadata":{"name":"flurry-web","uid":"u1"},"spec":{"passwordRef":{"name":"db","key":"password"}}}`)
+	listBodies(t, ev)
+	got, _ := ComputeAuditChanges(ev, nil)
 	assertChanges(t, got, []ch{{Field: "spec.passwordRef.key", New: "password"}, {Field: "spec.passwordRef.name", New: "db"}})
 }
 
@@ -98,11 +102,13 @@ func TestCredentialPathSegments(t *testing.T) {
 	resp := `{"metadata":{"name":"flurry-web","uid":"u1","resourceVersion":"2"},"spec":{"apiKeys":{"hunter2":"ci"},"tokens":[{"name":"hunter3","scope":"ro"}],"auth":{"user":"a"}}}`
 	req := `{"spec":{"apiKeys":{"hunter2":"ci"},"tokens":[{"name":"hunter3","scope":"ro"}],"auth":{"user":"a"}}}`
 
-	got, _ := ComputeAuditChanges(auditFixture("p", "patch", at(1), req, resp), nil)
+	patch := auditFixture("p", "patch", at(1), req, resp)
+	listBodies(t, patch)
+	got, _ := ComputeAuditChanges(patch, nil)
 	assertChanges(t, got, []ch{
 		{Field: "spec.apiKeys[redacted]", New: "[hidden]"},
 		{Field: "spec.auth.user", New: "[hidden]"},
-		{Field: "spec.tokens", New: "[[redacted]]"},
+		{Field: "spec.tokens[redacted].scope", New: "[hidden]"},
 	})
 
 	c := NewObjectCache(10)
@@ -115,7 +121,7 @@ func TestCredentialPathSegments(t *testing.T) {
 	assertChanges(t, got, []ch{
 		{Field: "spec.apiKeys[redacted]", New: "[hidden]"},
 		{Field: "spec.auth", New: "{user}"},
-		{Field: "spec.tokens[0].scope", Old: "[hidden]", New: "[hidden]"},
+		{Field: "spec.tokens[redacted].scope", Old: "[hidden]", New: "[hidden]"},
 	})
 }
 

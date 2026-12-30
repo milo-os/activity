@@ -180,7 +180,7 @@ func (n docNode) field(k string) docNode {
 // themselves; an item with "$patch": "delete" is a removal. Once the sink is
 // full, leaves are only counted.
 func flattenMergePatch(sink *changeSink, path fieldPath, m map[string]any, doc any, hasDoc bool) {
-	flattenMerge(sink, path, newPathState(sink.walk.secret), m, docNode{value: doc, found: hasDoc, checked: hasDoc}, 0)
+	flattenMerge(sink, path, sink.walk.root(), m, docNode{value: doc, found: hasDoc, checked: hasDoc}, 0)
 }
 
 func flattenMerge(sink *changeSink, path fieldPath, st pathState, m map[string]any, doc docNode, depth int) {
@@ -235,15 +235,14 @@ func flattenMerge(sink *changeSink, path fieldPath, st pathState, m map[string]a
 	}
 }
 
-// patchListByName indexes a patch list by its items' names when every item
-// is an object with a unique, non-empty string name that may be shown at its
-// position (st is the list's state). The cache digests the other names, so
-// it compares such lists by index; refusing them here keeps both paths the
-// same.
+// patchListByName indexes a patch list by what identifies its items in paths
+// (see pathState.pathName) when every item is an object with a unique,
+// non-empty string name. st is the list's state.
 func patchListByName(list []any, st pathState) (map[string]map[string]any, bool) {
 	if len(list) == 0 {
 		return nil, false
 	}
+	nameSt := st.itemNameState()
 	out := make(map[string]map[string]any, len(list))
 	for _, item := range list {
 		m, ok := item.(map[string]any)
@@ -251,12 +250,10 @@ func patchListByName(list []any, st pathState) (map[string]map[string]any, bool)
 			return nil, false
 		}
 		name, ok := m["name"].(string)
-		if !ok || name == "" || isMarker(name) {
+		if !ok || name == "" {
 			return nil, false
 		}
-		if !shownInClear(st.child(nameSeg(name)).child(keySeg("name")).self, name) {
-			return nil, false
-		}
+		name = nameSt.pathName(name)
 		if _, dup := out[name]; dup {
 			return nil, false
 		}
@@ -290,11 +287,13 @@ func flattenNamedList(sink *changeSink, path fieldPath, st pathState, items map[
 	sort.Strings(names)
 	for _, name := range names {
 		item := items[name]
-		child := append(path, nameSeg(name))
-		childSt := st.child(nameSeg(name))
+		seg := nameSeg(name)
+		seg.item, _ = item["name"].(string)
+		child := append(path, seg)
+		childSt := st.child(seg)
 		childDoc := docNode{checked: false}
 		if docItems != nil {
-			v, found := docItems[name]
+			v, found := docItems[seg.item]
 			childDoc = docNode{value: v, found: found, checked: true}
 		}
 		if directive, _ := item["$patch"].(string); directive == "delete" {

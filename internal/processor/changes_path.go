@@ -30,7 +30,7 @@ type pathSeg struct {
 
 	// Redaction context, never rendered:
 	// item is the identity (name, key or header) of the array item at this
-	// index, when known.
+	// index, when known, or the name a segName's digest stands for.
 	item string
 	// unresolved marks an index whose item could not be identified.
 	unresolved bool
@@ -129,7 +129,7 @@ var (
 // [redacted]; long paths are truncated with "…".
 func (p fieldPath) String() string {
 	var b strings.Builder
-	st := newPathState(false)
+	st := (&walk{}).root() // only for credentialBelow
 	for i, s := range p {
 		if b.Len() > maxFieldBytes {
 			break

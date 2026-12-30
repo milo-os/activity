@@ -124,17 +124,15 @@ type ActivitySpec struct {
 	// change (a server-side apply restates every field it manages). A full
 	// update without a known previous version records no changes.
 	//
-	// Values are shown only when they are simple, safe-looking scalars:
-	// numbers, booleans, and short single-line strings shaped like a name or
-	// enum, DNS name, IP address or CIDR, duration or quantity, container
-	// image, or a path or URL without credentials or query string. Every
-	// other value reads "[hidden]" (empty when that side had none, so
-	// additions and removals stay visible). Values are always hidden in
-	// Secrets, in data, binaryData and stringData, in annotations, in env
-	// values, command and args, and under keys that name credentials
-	// (password, token, apiKey, …). Objects and arrays added or removed whole
-	// show only their keys or item names, such as "{image, name}" or
-	// "[web, sidecar]". At most 50 changes are kept; past that, the last
+	// A value is shown only when its field is known to be safe to show for
+	// that kind of resource, such as a replica count, port, container image
+	// or host name. Every other value reads "[hidden]", numbers and booleans
+	// included (empty when that side had none, so additions and removals
+	// stay visible). Values of safe fields are still hidden when they are
+	// long or look like a credential. An object added or removed whole shows
+	// only its keys, such as "{image, name}". An array shows its items' names
+	// when those are safe to show, such as "[web, sidecar]", else how many
+	// items it has, such as "[2 items]". At most 50 changes are kept; past that, the last
 	// entry has Field "…" and New says how many more changes there were. The
 	// same happens when the changes would exceed 32 KiB, and changes are left
 	// out entirely when computing them takes too much work.
@@ -357,14 +355,15 @@ type ActivityChange struct {
 	// +required
 	Field string `json:"field"`
 
-	// Old is the previous value, or "[hidden]" when it is not shown. Empty
-	// for new fields and when the previous value is unknown.
+	// Old is the previous value, or "[hidden]" when it is not shown, as for
+	// every field not known to be safe to show. Empty for new fields and when
+	// the previous value is unknown.
 	//
 	// +optional
 	Old string `json:"old,omitempty"`
 
-	// New is the new value, or "[hidden]" when it is not shown. Empty for
-	// deleted fields.
+	// New is the new value, or "[hidden]" when it is not shown, as for every
+	// field not known to be safe to show. Empty for deleted fields.
 	//
 	// +optional
 	New string `json:"new,omitempty"`

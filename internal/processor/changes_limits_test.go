@@ -66,7 +66,7 @@ func TestCredentialsNeverInFields(t *testing.T) {
 		got, _ := ComputeAuditChanges(ev, nil)
 		assertChanges(t, got, []ch{
 			{Field: "spec.mirrors[redacted].enabled", New: "[hidden]"},
-			{Field: "spec.upstreams", New: "[hidden]"}, // unsafe item name: compared as a whole, like the cache
+			{Field: "spec.upstreams[redacted].weight", New: "[hidden]"},
 		})
 	})
 
@@ -77,17 +77,18 @@ func TestCredentialsNeverInFields(t *testing.T) {
 		assertChanges(t, got, []ch{{Field: "spec.mirrors[redacted]", New: "[hidden]"}})
 	})
 
-	t.Run("cache path does not use digested names", func(t *testing.T) {
+	t.Run("cache path", func(t *testing.T) {
 		c := NewObjectCache(10)
 		mk := func(rv string, w int) string {
 			return fmt.Sprintf(`{"metadata":{"name":"flurry-web","uid":"u1","resourceVersion":%q},"spec":{"upstreams":[{"name":"https://admin:hunter2@backend.internal","weight":%d}]}}`, rv, w)
 		}
+		listFields(t, workloadRef, "spec.upstreams[].name", "spec.upstreams[].weight")
 		c.Observe(auditFixture("c0", "create", at(0), "", mk("1", 1)))
 		got, source := ComputeAuditChanges(auditFixture("u", "update", at(1), `{"metadata":{"resourceVersion":"1"}}`, mk("2", 2)), c)
 		if source != ChangeSourceCache {
 			t.Fatalf("source = %q", source)
 		}
-		assertChanges(t, got, []ch{{Field: "spec.upstreams[0].weight", Old: "1", New: "2"}})
+		assertChanges(t, got, []ch{{Field: "spec.upstreams[redacted].weight", Old: "1", New: "2"}})
 	})
 }
 
@@ -161,6 +162,7 @@ func TestMoreRedaction(t *testing.T) {
 				ev.ObjectRef.APIGroup = tt.group
 				ev.ObjectRef.Resource = "secrets"
 			}
+			listBodies(t, ev)
 			got, _ := ComputeAuditChanges(ev, nil)
 			assertChanges(t, got, tt.want)
 		})
@@ -169,6 +171,7 @@ func TestMoreRedaction(t *testing.T) {
 	t.Run("flag value addressed by JSON patch index", func(t *testing.T) {
 		ev := auditFixture("p", "patch", t0, `[{"op":"replace","path":"/spec/args/1","value":"hunter2"}]`,
 			`{"metadata":{"name":"flurry-web","uid":"u1"},"spec":{"args":["--password","hunter2"]}}`)
+		listBodies(t, ev)
 		got, _ := ComputeAuditChanges(ev, nil)
 		assertChanges(t, got, []ch{{Field: "spec.args[1]", New: "[hidden]"}})
 	})
@@ -264,6 +267,7 @@ func TestWorkIsBounded(t *testing.T) {
 }
 
 func TestObjectCacheProvenance(t *testing.T) {
+	listFields(t, workloadRef, "spec.a")
 	t0 := time.Unix(1700000000, 0)
 	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
 	obj := func(rv, a string) string {

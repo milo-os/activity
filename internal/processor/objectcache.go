@@ -36,6 +36,10 @@ const versionsPerObject = 2
 // version beyond its content.
 const versionOverheadBytes = 128
 
+// projectedSizeFactor is how much larger than MaxObjectBytes a version's
+// compared content may be: short hidden values grow when digested.
+const projectedSizeFactor = 2
+
 // ObjectCacheOptions bounds an ObjectCache.
 type ObjectCacheOptions struct {
 	// MaxEntries is the number of objects kept. Zero or less disables the
@@ -45,10 +49,10 @@ type ObjectCacheOptions struct {
 	// objects are evicted to stay under it. Zero or less means
 	// DefaultObjectCacheMaxBytes.
 	MaxBytes int64
-	// MaxObjectBytes is the largest audit response body (and projected
-	// content) an object version is kept from; larger ones are not decoded
-	// or cached, and not diffed. Zero or less means
-	// DefaultObjectCacheMaxObjectBytes.
+	// MaxObjectBytes is the largest audit response body an object version is
+	// kept from; larger ones are not decoded or cached, and not diffed. The
+	// content kept may be up to projectedSizeFactor times as large. Zero or
+	// less means DefaultObjectCacheMaxObjectBytes.
 	MaxObjectBytes int
 }
 
@@ -64,11 +68,11 @@ type ObjectCacheOptions struct {
 // would attribute other actors' changes to this one. Strict ordering would
 // need audit events routed per object (subjects partitioned by object key).
 //
-// Only the compared content is stored (see projectObject), with sensitive
-// values replaced by digests. The cache is bounded by entries and bytes and
-// local to one replica. Safe for concurrent use; a nil *ObjectCache is a
-// valid cache that remembers nothing. It is a prometheus.Collector reporting
-// its size.
+// Only the compared content is stored (see projectObject), with every value
+// that may not be shown replaced by its digest. The cache is bounded by
+// entries and bytes and local to one replica. Safe for concurrent use; a nil
+// *ObjectCache is a valid cache that remembers nothing. It is a
+// prometheus.Collector reporting its size.
 type ObjectCache struct {
 	mu             sync.Mutex
 	ll             *list.List // of *cachedObject, most recently used first
@@ -256,7 +260,7 @@ func (c *ObjectCache) ObserveBodies(b *AuditBodies) {
 	}
 	key := objectKey(audit, meta)
 	_, content, ok := b.projection()
-	if !ok || len(content) > c.maxObjectBytes {
+	if !ok || len(content) > projectedSizeFactor*c.maxObjectBytes {
 		return
 	}
 	rev := revision{

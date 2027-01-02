@@ -19,7 +19,8 @@ import (
 
 type ch = v1alpha1.ActivityChange
 
-// diffObjects projects and diffs two JSON objects the way the processor does.
+// diffObjects projects and diffs two JSON objects the way the processor does,
+// with every field they have listed as safe.
 func diffObjects(t *testing.T, before, after string, secret bool) []ch {
 	t.Helper()
 	b, ok := decodeJSON([]byte(before)).(map[string]any)
@@ -30,8 +31,13 @@ func diffObjects(t *testing.T, before, after string, secret bool) []ch {
 	if !ok {
 		t.Fatalf("after is not an object: %s", after)
 	}
-	d := newDiffer(secret)
-	d.diff(nil, projectObject(b, secret), projectObject(a, secret), 0)
+	ref := &auditv1.ObjectReference{APIGroup: "test.example.com", Resource: "things"}
+	if secret {
+		ref.Resource = "secrets"
+	}
+	listEverything(t, ref, b, a)
+	d := newDiffer(ref)
+	d.diff(nil, projectObject(b, ref), projectObject(a, ref), 0)
 	return finishChanges(d.out, d.overflow)
 }
 
@@ -474,7 +480,8 @@ func TestRedactionIndexAndValueBased(t *testing.T) {
 func TestProjectionKeepsNoCredentials(t *testing.T) {
 	obj := decodeJSON([]byte(`{"spec":{"password":"hunter2","env":[{"name":"API_TOKEN","value":"tok123"}],
 		"url":"https://u:hunter2@h/x","replicas":2}}`)).(map[string]any)
-	out := compactJSON(projectObject(obj, false))
+	listEverything(t, workloadRef, obj)
+	out := compactJSON(projectObject(obj, workloadRef))
 	for _, leak := range []string{"hunter2", "tok123"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("projection holds %q: %s", leak, out)
@@ -502,6 +509,10 @@ func TestJSONPointerPath(t *testing.T) {
 		{"/metadata/annotations/networking.datumapis.com~1display-name", nil, nil, `metadata.annotations["networking.datumapis.com/display-name"]`, true},
 		{"/metadata/labels/a~0b", nil, nil, "metadata.labels[redacted]", true},
 		{"/spec/containers/-", nil, map[string]any{"name": "web"}, "spec.containers[web]", true},
+		{"/spec/containers/-", doc, map[string]any{"name": "web", "key": "k"}, "spec.containers[web]", true},
+		{"/spec/containers/-", nil, map[string]any{"name": "bob:web"}, "spec.containers[redacted]", true},
+		{"/spec/tolerations/-", nil, map[string]any{"key": "web"}, "spec.tolerations[-]", true},
+		{"/spec/headers/-", nil, map[string]any{"name": "", "header": "web"}, "spec.headers[-]", true},
 		{"/spec/args/-", nil, "x", "spec.args[-]", true},
 		{"/0", nil, nil, `["0"]`, true},
 		{"/data/1", doc, "b", `data["1"]`, true},
@@ -515,7 +526,7 @@ func TestJSONPointerPath(t *testing.T) {
 			parts, ok := pointerSegments(tt.pointer)
 			var path fieldPath
 			if ok {
-				path, ok = jsonPointerPath(parts, tt.doc, tt.value, nil)
+				path, ok = jsonPointerPath(newWalk(nil), parts, tt.doc, tt.value, nil)
 			}
 			if ok != tt.ok {
 				t.Fatalf("ok = %v, want %v", ok, tt.ok)
@@ -808,6 +819,7 @@ func TestRequestOnlyChanges(t *testing.T) {
 			if tt.secret {
 				secretEvent(ev)
 			}
+			listBodies(t, ev)
 			got, source := ComputeAuditChanges(ev, nil)
 			if source != tt.wantSource {
 				t.Errorf("source = %q, want %q", source, tt.wantSource)
@@ -835,6 +847,7 @@ func TestComputeAuditChangesIneligible(t *testing.T) {
 }
 
 func TestComputeAuditChangesWithCache(t *testing.T) {
+	listFields(t, workloadRef, "spec.a", "spec.endpoint", "spec.maxReplicas", "metadata.labels.a", "metadata.labels.tier")
 	t0 := time.Unix(1700000000, 0)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
 	check := func(t *testing.T, ev *auditv1.Event, c *ObjectCache, wantSource ChangeSource, want []ch) {

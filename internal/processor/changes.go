@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -30,16 +31,20 @@ import (
 // Only an object's content is compared: every top-level field except
 // apiVersion, kind, metadata and status (so spec, and data for ConfigMaps),
 // plus metadata.labels and metadata.annotations without bookkeeping keys.
-// Values are shown only when they are simple, safe-looking scalars (see
-// changes_redact.go); every other value is shown as changed without its
-// content, and is never cached in the clear. Work is bounded: nesting deeper
+// A value is shown only when its field is listed as safe for the object's kind
+// (see safeFields); every other value is shown as changed without its
+// content, and is never cached in the clear, except list item names that paths
+// show (see projectObject). Listed fields are still hidden under keys that name
+// credentials (see pathState) and when the value is not a simple,
+// safe-looking scalar (see safeScalar). Work is bounded: nesting deeper
 // than maxWalkDepth and lists longer than maxWalkListItems are compared as a
 // whole, and a write costing more than maxWalkNodes gets no changes.
 //
 // The code is split across changes*.go: this file holds the entry points and
 // projection, changes_path.go field paths, changes_diff.go the differ and
-// rendering, changes_request.go request-only changes and changes_redact.go
-// the allow-list and key denylist.
+// rendering, changes_request.go request-only changes, changes_fields.go the
+// safe fields of each kind, changes_state.go what may be shown at a position
+// and changes_redact.go the value shapes and key denylist.
 
 // ChangeSource says where an activity's changes came from.
 type ChangeSource string
@@ -81,13 +86,22 @@ const (
 )
 
 // walk carries what every traversal needs: whether the object is a Secret,
-// and the remaining work budget.
+// the safe fields of its kind, and the remaining work budget.
 type walk struct {
 	secret bool
+	fields *fieldNode
 	left   int
 }
 
-func newWalk(secret bool) *walk { return &walk{secret: secret, left: maxWalkNodes} }
+// newWalk starts a walk over an audited object. A nil ref shows no values.
+func newWalk(ref *auditv1.ObjectReference) *walk {
+	return &walk{secret: isSecretResource(ref), fields: safeFieldsFor(ref), left: maxWalkNodes}
+}
+
+// root returns the state of the object itself, before any path segment.
+func (w *walk) root() pathState {
+	return pathState{secret: w.secret, fields: w.fields, envAt: -1}
+}
 
 // spend uses n units of the budget and reports whether any is left.
 func (w *walk) spend(n int) bool {
@@ -156,7 +170,7 @@ func (b *AuditBodies) projection() (map[string]any, []byte, bool) {
 		if !ok {
 			return nil, nil, false
 		}
-		w := newWalk(isSecretResource(b.Event.ObjectRef))
+		w := newWalk(b.Event.ObjectRef)
 		proj := projectWith(w, obj)
 		if w.exhausted() {
 			return nil, nil, false
@@ -199,7 +213,7 @@ func ComputeChanges(b *AuditBodies, cache *ObjectCache) (changes []v1alpha1.Acti
 	if !changesEligible(audit) {
 		return nil, ChangeSourceIneligible
 	}
-	w := newWalk(isSecretResource(audit.ObjectRef))
+	w := newWalk(audit.ObjectRef)
 
 	after, afterMeta, hasAfter := b.Response()
 	requestRV := validResourceVersion(requestResourceVersion(b.Request()))
@@ -355,13 +369,18 @@ func requestResourceVersion(body any) string {
 // projectObject returns the parts of an object that changes are computed
 // over: every top-level field except apiVersion, kind, metadata and status,
 // plus labels and annotations without bookkeeping keys. Only values that may
-// be shown (see shownInClear) are kept as they are; every other value, and
+// be shown (see pathState.shows) are kept as they are; every other value, and
 // every key that may not appear in a path (see safeKey), is replaced by a
 // keyed digest, so the cache never holds them in clear and changes to them
 // stay detectable. Subtrees past the walk limits are digested whole. The
 // input is not modified.
-func projectObject(obj map[string]any, secret bool) map[string]any {
-	return projectWith(newWalk(secret), obj)
+//
+// The exception is a list item's name: paths are built from it
+// (containers[web]), so it stays in clear when it may appear in one (see
+// pathState.pathName). It is still hidden as a value, on its own and in the
+// summary of a whole list, unless the field is listed.
+func projectObject(obj map[string]any, ref *auditv1.ObjectReference) map[string]any {
+	return projectWith(newWalk(ref), obj)
 }
 
 // projectWith is projectObject within a walk's budget. When the budget runs
@@ -384,7 +403,7 @@ func projectWith(w *walk, obj map[string]any) map[string]any {
 		meta[field] = withoutNoisyKeys(m)
 	}
 	out["metadata"] = meta
-	projected, ok := digestUnsafe(w, newPathState(w.secret), out, 0).(map[string]any)
+	projected, ok := digestUnsafe(w, w.root(), out).(map[string]any)
 	if !ok {
 		w.left = -1 // abandoned
 		return map[string]any{}
@@ -448,6 +467,25 @@ func hashOf(v any) string {
 // digest returns a stable, keyed digest of a value.
 func digest(v any) string { return digestPrefix + hashOf(v) }
 
+// credentialDigest is digest for a name that says the value next to it is a
+// credential ({key: api_token, value: …}). The marker itself reads as a
+// credential name, so that value stays hidden after the name is digested.
+func credentialDigest(v any) string { return digestPrefix + "credential:" + hashOf(v) }
+
+// nameDigest is digest for a list item's name. It is told apart from other
+// digests because items are matched by it: equal names have equal digests.
+func nameDigest(name string) string {
+	if sensitiveItemName(name) {
+		return nameDigestPrefix + "credential:" + hashOf(name)
+	}
+	return nameDigestPrefix + hashOf(name)
+}
+
+const nameDigestPrefix = digestPrefix + "name:"
+
+// isNameMarker reports whether s stands in for a list item's name.
+func isNameMarker(s string) bool { return strings.HasPrefix(s, nameDigestPrefix) }
+
 // isMarker reports whether s is a digest standing in for a value.
 func isMarker(s string) bool { return strings.HasPrefix(s, digestPrefix) }
 
@@ -456,18 +494,25 @@ func isDigest(v any) bool {
 	return ok && isMarker(s)
 }
 
+// digestedWhole reports whether an object or array is past the walk limits,
+// so its content is not looked at. st is the state of its position.
+func digestedWhole(st pathState, v any) bool {
+	list, _ := v.([]any)
+	return st.depth >= maxWalkDepth || st.keyBytes > maxPathKeyBytes || len(list) > maxWalkListItems
+}
+
 // digestUnsafe returns a copy of v in which every scalar that may not be
 // shown, every key that may not appear in a path, and every subtree past the
 // walk limits is replaced by its digest. st is the state of v's position.
 // When the walk's budget runs out it returns a bare marker and the result
 // must be discarded.
-func digestUnsafe(w *walk, st pathState, v any, depth int) any {
+func digestUnsafe(w *walk, st pathState, v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		if !w.spend(len(t) + 1) {
 			return digestPrefix
 		}
-		if depth >= maxWalkDepth || st.keyBytes > maxPathKeyBytes {
+		if digestedWhole(st, t) {
 			return digest(t)
 		}
 		out := make(map[string]any, len(t))
@@ -479,30 +524,38 @@ func digestUnsafe(w *walk, st pathState, v any, depth int) any {
 			if !safeKey(k) || (st.credentialBelow && !fieldLikeKey(k)) {
 				key = digest(k)
 			}
-			out[key] = digestUnsafe(w, st.child(keyChild(k, t)), item, depth+1)
+			out[key] = digestUnsafe(w, st.child(keyChild(k, t)), item)
+			if name, ok := item.(string); ok && slices.Contains(identityKeys, k) && sensitiveItemName(name) {
+				if d, ok := out[key].(string); ok && isMarker(d) && !isNameMarker(d) {
+					out[key] = credentialDigest(name)
+				}
+			}
 		}
 		return out
 	case []any:
 		if !w.spend(len(t) + 1) {
 			return digestPrefix
 		}
-		if depth >= maxWalkDepth || len(t) > maxWalkListItems || st.keyBytes > maxPathKeyBytes {
+		if digestedWhole(st, t) {
 			return digest(t)
 		}
 		out := make([]any, len(t))
 		for i, item := range t {
-			out[i] = digestUnsafe(w, st.child(indexChild(i, item)), item, depth+1)
+			out[i] = digestUnsafe(w, st.child(indexChild(i, item)), item)
 		}
 		return out
 	case nil:
 		return nil
 	case string:
-		if t == "" || shownInClear(st.self, t) {
+		switch {
+		case t == "" || st.shows(t):
 			return t
+		case st.itemName:
+			return st.pathName(t)
 		}
 		return digest(t)
 	default:
-		if shownInClear(st.self, t) {
+		if st.shows(t) {
 			return t
 		}
 		return digest(t)

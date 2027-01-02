@@ -564,6 +564,131 @@ func TestUnsafeItemNamesMatch(t *testing.T) {
 	})
 }
 
+// TestAppendedItems checks an item appended by a JSON patch is named in the
+// path by its name only, under the same rule as any other list item name, and
+// never by its key or header.
+func TestAppendedItems(t *testing.T) {
+	t0 := time.Unix(1700000000, 0)
+	const secret = "correct-horse"
+	long := strings.Repeat("correct-horse-", 5) + "web" // safe in a key, too long for a value
+	for _, tc := range []struct {
+		name  string
+		list  string // pointer to the list
+		item  string
+		field string
+	}{
+		{"toleration key", "/spec/template/spec/tolerations", `{"key":"correct-horse","operator":"Exists"}`, "spec.template.spec.tolerations[-]"},
+		{"header", "/spec/headers", `{"header":"correct-horse","value":"x"}`, "spec.headers[-]"},
+		{"key and header", "/spec/rules", `{"key":"correct-horse","header":"correct-horse"}`, "spec.rules[-]"},
+		{"empty name and a key", "/spec/rules", `{"name":"","key":"correct-horse"}`, "spec.rules[-]"},
+		{"name that is no string and a key", "/spec/rules", `{"name":{"x":"correct-horse"},"key":"correct-horse"}`, "spec.rules[-]"},
+		{"bare string", "/spec/hosts", `"correct-horse"`, "spec.hosts[-]"},
+		{"safe name", "/spec/template/spec/containers", `{"name":"web","image":"correct-horse"}`, "spec.template.spec.containers[web]"},
+		{"safe name and a key", "/spec/rules", `{"name":"web","key":"correct-horse","header":"correct-horse"}`, "spec.rules[web]"},
+		{"unsafe name", "/spec/template/spec/containers", `{"name":"bob:correct-horse"}`, "spec.template.spec.containers[redacted]"},
+		{"unsafe name and a key", "/spec/rules", `{"name":"bob:correct-horse","key":"correct-horse"}`, "spec.rules[redacted]"},
+		{"name too long to show", "/spec/rules", `{"name":"` + long + `"}`, "spec.rules[redacted]"},
+		{"name under args", "/spec/args", `{"name":"correct-horse"}`, "spec.args[redacted]"},
+		{"name under a credential", "/spec/tokens", `{"name":"correct-horse"}`, "spec.tokens[redacted]"},
+		{"env name", "/spec/env", `{"name":"GREETING","value":"correct-horse"}`, "spec.env[GREETING]"},
+	} {
+		// The object before and after, with the list at its pointer.
+		object := func(rv, items string) string {
+			parts := strings.Split(tc.list[1:], "/")
+			for i := len(parts) - 1; i >= 0; i-- {
+				items = fmt.Sprintf(`{%q:%s}`, parts[i], items)
+			}
+			return fmt.Sprintf(`{"metadata":{"name":"flurry-web","uid":"u1","resourceVersion":%q},%s`, rv, items[1:])
+		}
+		for kind, ref := range map[string]auditv1.ObjectReference{
+			"Deployment":   {APIGroup: "apps", Resource: "deployments"},
+			"unknown kind": {APIGroup: "example.com", Resource: "widgets"},
+		} {
+			event := func(verb, request, response string) *auditv1.Event {
+				ev := auditFixture(verb, verb, t0, request, response)
+				ev.ObjectRef.APIGroup, ev.ObjectRef.Resource = ref.APIGroup, ref.Resource
+				return ev
+			}
+			cache := NewObjectCache(10)
+			cache.Observe(event("create", "", object("1", `[]`)))
+			patch := fmt.Sprintf(`[{"op":"add","path":"%s/-","value":%s}]`, tc.list, tc.item)
+			after := object("2", "["+tc.item+"]")
+			for route, in := range map[string]struct {
+				response string
+				cache    *ObjectCache
+			}{
+				"no response":                     {"", nil},
+				"response":                        {after, nil},
+				"cached version, no precondition": {after, cache},
+			} {
+				t.Run(tc.name+"/"+kind+"/"+route, func(t *testing.T) {
+					got, source := ComputeAuditChanges(event("patch", patch, in.response), in.cache)
+					if source != ChangeSourceRequest {
+						t.Fatalf("source = %q", source)
+					}
+					assertChanges(t, got, []ch{{Field: tc.field, New: "[hidden]"}})
+					if out := compactJSON(got); strings.Contains(out, secret) {
+						t.Errorf("leaked: %s", out)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestAppendedItemValuesStayHidden checks leaving an appended item's key or
+// header out of its path does not lose what it says about the value next to it.
+func TestAppendedItemValuesStayHidden(t *testing.T) {
+	w := newWalk(&auditv1.ObjectReference{APIGroup: "example.com", Resource: "widgets"})
+	for _, item := range []string{`{"key":"api_token"}`, `{"header":"X-Auth"}`, `{"name":"DB_PASSWORD"}`, `{"name":"DB PASSWORD"}`, `{}`} {
+		path, ok := jsonPointerPath(w, []string{"spec", "vars", "-"}, nil, decodeJSON([]byte(item)), nil)
+		if !ok {
+			t.Fatalf("%s: no path", item)
+		}
+		if !w.stateOf(append(path, keySeg("value"))).self {
+			t.Errorf("%s: the value next to it is not hidden", item)
+		}
+	}
+}
+
+// TestItemKeysAreNotPaths checks no other way of describing a write puts an
+// item's key or header, or a name that may not be shown, in the changes.
+func TestItemKeysAreNotPaths(t *testing.T) {
+	for _, ref := range []auditv1.ObjectReference{{APIGroup: "apps", Resource: "deployments"}, {APIGroup: "example.com", Resource: "widgets"}} {
+		for _, item := range []string{`{"key":"correct-horse","n":%d}`, `{"header":"correct-horse","n":%d}`, `{"name":"bob:correct-horse","n":%d}`,
+			`{"name":"web","key":"correct-horse","n":%d}`, `{"name":"","key":"correct-horse","n":%d}`} {
+			one, two := fmt.Sprintf(item, 1), fmt.Sprintf(item, 2)
+			for name, specs := range map[string][2]string{
+				"item changed": {`{"l":[` + one + `]}`, `{"l":[` + two + `]}`},
+				"item added":   {`{"l":[]}`, `{"l":[` + one + `]}`},
+				"item removed": {`{"l":[` + one + `],"a":1}`, `{"l":[],"a":2}`},
+				"list added":   {`{}`, `{"l":[` + one + `]}`},
+			} {
+				routes := routeChanges(t, ref, specs[0], specs[1])
+				resp := `{"metadata":{"name":"flurry-web","uid":"u1"},"spec":` + specs[1] + `}`
+				for op, patch := range map[string]string{
+					"strategic merge delete": `{"spec":{"$setElementOrder/l":[` + one + `],"l":[` + strings.Replace(one, "{", `{"$patch":"delete",`, 1) + `]}}`,
+					"whole-object":           `[{"op":"replace","path":"","value":{"spec":` + specs[1] + `}}]`,
+					"insert by index":        `[{"op":"add","path":"/spec/l/0","value":` + one + `}]`,
+					"test, move and copy": `[{"op":"test","path":"/spec/l/-","value":` + one + `},{"op":"move","from":"/spec/l/0","path":"/spec/l/-","value":` + one + `},
+						{"op":"copy","from":"/spec/l/0","path":"/spec/l/-","value":` + one + `},{"op":"replace","path":"/spec/a","value":2}]`,
+				} {
+					for _, response := range []string{"", resp} {
+						ev := auditFixture("p", "patch", time.Unix(1700000000, 0), patch, response)
+						ev.ObjectRef.APIGroup, ev.ObjectRef.Resource = ref.APIGroup, ref.Resource
+						routes[fmt.Sprintf("%s, response %t", op, response != "")], _ = ComputeAuditChanges(ev, nil)
+					}
+				}
+				for route, got := range routes {
+					if out := compactJSON(got); strings.Contains(out, "correct-horse") {
+						t.Errorf("%s, %s, %s, %s: %s", ref.Resource, item, name, route, out)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestCacheHoldsNoUnlistedValue(t *testing.T) {
 	c := NewObjectCache(10)
 	c.Observe(auditFixture("c", "create", time.Unix(1700000000, 0), "", `{"metadata":{"name":"flurry-web","uid":"u1","resourceVersion":"1",

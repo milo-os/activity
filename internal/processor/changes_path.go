@@ -12,7 +12,7 @@ type segKind uint8
 const (
 	segKey   segKind = iota // object key
 	segIndex                // array index
-	segName                 // array item identified by its name field
+	segName                 // array item identified by its name field, or "-"
 )
 
 const (
@@ -86,7 +86,8 @@ func siblingNamesCredential(m map[string]any) bool {
 	return false
 }
 
-// itemIdentity returns an array item's name, key or header, in that order.
+// itemIdentity returns an array item's name, key or header, in that order. It
+// is for redaction only: a key or header is a value and must not be rendered.
 func itemIdentity(item any) string {
 	m, ok := item.(map[string]any)
 	if !ok {
@@ -110,6 +111,21 @@ func indexChild(i int, items ...any) pathSeg {
 			break
 		}
 	}
+	return s
+}
+
+// appendedItem returns the segment for an item appended ("-") to the list
+// whose state is st: its name, as pathState.pathName allows it, or "-", marked
+// unresolved, when it has none. A key or header is a value, not a name, so it
+// is left out.
+func appendedItem(st pathState, item any) pathSeg {
+	m, _ := item.(map[string]any)
+	name, _ := m["name"].(string)
+	if name == "" {
+		return pathSeg{kind: segName, key: "-", unresolved: true}
+	}
+	s := nameSeg(st.itemNameState().pathName(name))
+	s.item = name
 	return s
 }
 
@@ -238,15 +254,15 @@ type pointerTarget struct {
 // the patch does not restructure (see patchShape), since those indexes may
 // refer to a different item in doc. value is the operation's value: an item
 // written at the final index is identified by it, and "-" (append) becomes
-// its name. Indexes whose item cannot be identified are marked unresolved,
-// so value fields under them are hidden. A nil shape treats every array as
-// stable.
-func jsonPointerPath(parts []string, doc any, value any, shape *patchShape) (fieldPath, bool) {
-	path, _, ok := resolvePointer(parts, doc, value, shape)
+// its name when it has one (see appendedItem). Items that cannot be identified
+// are marked unresolved, so value fields under them are hidden. A nil shape
+// treats every array as stable. w supplies the state names are checked with.
+func jsonPointerPath(w *walk, parts []string, doc any, value any, shape *patchShape) (fieldPath, bool) {
+	path, _, ok := resolvePointer(w, parts, doc, value, shape)
 	return path, ok
 }
 
-func resolvePointer(parts []string, doc any, value any, shape *patchShape) (fieldPath, pointerTarget, bool) {
+func resolvePointer(w *walk, parts []string, doc any, value any, shape *patchShape) (fieldPath, pointerTarget, bool) {
 	if len(parts) == 0 || len(parts) > maxWalkDepth {
 		return nil, pointerTarget{}, false
 	}
@@ -297,11 +313,7 @@ func resolvePointer(parts []string, doc any, value any, shape *patchShape) (fiel
 			path = append(path, s)
 			cur = item
 		case part == "-" && last:
-			if id := itemIdentity(value); id != "" {
-				path = append(path, nameSeg(id))
-			} else {
-				path = append(path, pathSeg{kind: segName, key: "-", unresolved: true})
-			}
+			path = append(path, appendedItem(w.stateOf(path), value))
 			cur, resolved = nil, false
 		default:
 			s := keySeg(part)

@@ -509,6 +509,10 @@ func TestJSONPointerPath(t *testing.T) {
 		{"/metadata/annotations/networking.datumapis.com~1display-name", nil, nil, `metadata.annotations["networking.datumapis.com/display-name"]`, true},
 		{"/metadata/labels/a~0b", nil, nil, "metadata.labels[redacted]", true},
 		{"/spec/containers/-", nil, map[string]any{"name": "web"}, "spec.containers[web]", true},
+		{"/spec/containers/-", doc, map[string]any{"name": "web", "key": "k"}, "spec.containers[web]", true},
+		{"/spec/containers/-", nil, map[string]any{"name": "bob:web"}, "spec.containers[redacted]", true},
+		{"/spec/tolerations/-", nil, map[string]any{"key": "web"}, "spec.tolerations[-]", true},
+		{"/spec/headers/-", nil, map[string]any{"name": "", "header": "web"}, "spec.headers[-]", true},
 		{"/spec/args/-", nil, "x", "spec.args[-]", true},
 		{"/0", nil, nil, `["0"]`, true},
 		{"/data/1", doc, "b", `data["1"]`, true},
@@ -522,7 +526,7 @@ func TestJSONPointerPath(t *testing.T) {
 			parts, ok := pointerSegments(tt.pointer)
 			var path fieldPath
 			if ok {
-				path, ok = jsonPointerPath(parts, tt.doc, tt.value, nil)
+				path, ok = jsonPointerPath(newWalk(nil), parts, tt.doc, tt.value, nil)
 			}
 			if ok != tt.ok {
 				t.Fatalf("ok = %v, want %v", ok, tt.ok)

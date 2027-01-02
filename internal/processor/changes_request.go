@@ -82,7 +82,7 @@ func jsonPatchChanges(w *walk, ops []any, doc any) ([]change, int, bool) {
 			}
 			continue
 		}
-		path, target, ok := resolvePointer(parts, doc, value, shape)
+		path, target, ok := resolvePointer(w, parts, doc, value, shape)
 		if !ok {
 			continue
 		}
